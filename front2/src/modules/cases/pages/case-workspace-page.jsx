@@ -20,6 +20,7 @@ import { ExtraBudgetEditorPanel } from '@/modules/cases/components/extra-budget-
 import { ExtraBudgetPaymentsPanel } from '@/modules/cases/components/extra-budget-payments-panel';
 import { GestionTramiteEditor } from '@/modules/cases/components/gestion-tramite-editor';
 import { TaskAgenda } from '@/modules/cases/components/task-agenda';
+import { DocumentsSection } from '@/modules/cases/components/documents-section';
 import { FranchiseRecoveryEditor } from '@/modules/cases/components/franchise-recovery-editor';
 import { FranchiseRecoveryPaymentsEditor } from '@/modules/cases/components/franchise-recovery-payments-editor';
 import { ThirdPartyLawyerEditor } from '@/modules/cases/components/third-party-lawyer-editor';
@@ -1218,7 +1219,6 @@ const DetallesTabButton = ({ selectedTab, setSelectedTab }) => {
 const CaseDetailsPanel = ({ caseId, caseDetail, budget, paymentSummary, widgets, latestAppointment, latestIntake, latestOutcome, overrideModal, setOverrideModal, overrideReason, setOverrideReason, overrideMutation }) => {
   const isInsuranceCase = ['TODO_RIESGO', 'GRANIZO'].includes(caseDetail?.caseTypeCode);
   const isParticularCase = caseDetail?.caseTypeCode === 'PARTICULAR';
-  const documentationComplete = caseDetail?.currentDocumentationStateCode === 'COMPLETA';
   const paymentsState = !widgets?.budget?.exists
     ? 'Pendiente de presupuesto'
     : paymentSummary?.paidInFull
@@ -1243,9 +1243,12 @@ const CaseDetailsPanel = ({ caseId, caseDetail, budget, paymentSummary, widgets,
     <div className="space-y-4">
       <div className={`grid gap-4 sm:grid-cols-2 ${isParticularCase ? 'xl:grid-cols-4' : 'xl:grid-cols-3'}`}>
         {isParticularCase ? (
-          <MiniCard label="Documentación" value={documentationComplete ? 'Documentación completa' : 'Documentación pendiente'} color={documentationComplete ? 'emerald' : 'amber'}>
-            <WidgetRow label="Estado" value={documentationComplete ? 'Completa' : 'Pendiente'} />
-          </MiniCard>
+          <DocumentsSection
+            caseId={caseId}
+            moduleCode="GESTION_TRAMITE"
+            includeHistorical={false}
+            title="Documentación"
+          />
         ) : null}
 
         <MiniCard label="Presupuesto" value={widgets?.budget?.exists ? (budget?.reportStatusCode || 'CARGADO') : 'Sin presupuesto'} color={widgets?.budget?.exists && budget?.reportStatusCode === 'CERRADO' ? 'emerald' : 'amber'}>

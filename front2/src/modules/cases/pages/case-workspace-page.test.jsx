@@ -56,6 +56,9 @@ vi.mock('@/modules/cases/components/repair-editor-panel', () => ({
 vi.mock('@/modules/cases/components/task-agenda', () => ({
   TaskAgenda: ({ caseId, organizationId, branchId }) => <div data-testid="task-agenda" data-case-id={caseId} data-organization-id={organizationId} data-branch-id={branchId}>Agenda de tareas</div>,
 }));
+vi.mock('@/modules/cases/components/documents-section', () => ({
+  DocumentsSection: ({ caseId, moduleCode, includeHistorical, title }) => <div data-testid="summary-documents" data-case-id={caseId} data-module-code={moduleCode} data-include-historical={String(includeHistorical)}>{title}<button type="button">Agregar items</button></div>,
+}));
 vi.mock('@/modules/cases/components/third-party-lawyer-editor', () => ({
   ThirdPartyLawyerEditor: ({ caseId, caseDetail }) => <output data-testid="lawyer-editor-context">{JSON.stringify({ caseId, caseDetail })}</output>,
 }));
@@ -318,13 +321,21 @@ describe('CaseWorkspacePage UI', () => {
     expect(screen.getByTestId('task-agenda')).toHaveAttribute('data-branch-id', '9');
   });
 
-  it('muestra la tarjeta de documentación solo en Resumen Particular', async () => {
+  it('muestra la documentación cargable solo en Resumen Particular y conserva el orden del resumen', async () => {
     const particularPage = await renderPage({
       ...baseWorkspace,
       caseDetail: { ...baseWorkspace.caseDetail, currentDocumentationStateCode: 'COMPLETA' },
     });
 
-    expect(screen.getByText('Documentación', { selector: 'p' }).parentElement).toHaveTextContent('Documentación completa');
+    const documentation = screen.getByTestId('summary-documents');
+    const agenda = screen.getByTestId('task-agenda');
+    const registry = screen.getByText('Registro');
+    expect(documentation).toHaveAttribute('data-case-id', '1');
+    expect(documentation).toHaveAttribute('data-module-code', 'GESTION_TRAMITE');
+    expect(documentation).toHaveAttribute('data-include-historical', 'false');
+    expect(screen.getByRole('button', { name: 'Agregar items' })).toBeInTheDocument();
+    expect(documentation.compareDocumentPosition(agenda) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(agenda.compareDocumentPosition(registry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     particularPage.unmount();
 
     await renderPage({
@@ -333,7 +344,7 @@ describe('CaseWorkspacePage UI', () => {
       readiness: { ...baseWorkspace.readiness, caseTypeCode: 'TODO_RIESGO' },
     });
 
-    expect(screen.queryByText('Documentación', { selector: 'p' })).toBeNull();
+    expect(screen.queryByTestId('summary-documents')).toBeNull();
   });
 
   it('muestra inicialmente solo anotaciones y permite ver todos los movimientos', async () => {
