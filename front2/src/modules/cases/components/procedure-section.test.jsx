@@ -42,18 +42,18 @@ describe('ProcedureSection processing contract', () => {
     legalCase = null;
     thirdParty = null;
     invalidateQueries.mockClear();
-    Object.assign(processing, { id: 1, version: 4, presentedAt: '2026-08-01', inspectionForwardedAt: null, inspectionDate: null, agreedAmount: 100, minimumCloseAmount: 120, includesParts: false, partsAuthorizationCode: null, partsSupplierText: null, providerId: null });
+    Object.assign(processing, { id: 1, version: 4, presentedAt: '2026-08-01', inspectionForwardedAt: null, inspectionDate: null, agreedAmount: 100, agreementDate: null, passedToPaymentsDate: null, passedToPaymentsAt: null, minimumCloseAmount: 120, includesParts: false, partsAuthorizationCode: null, partsSupplierText: null, providerId: null });
   });
 
   it('sends only edited operational fields plus the expected version', () => {
     const processing = { version: 4, presentedAt: '2026-08-01', agreedAmount: 100, minimumCloseAmount: 120, includesParts: true };
-    const form = { presentedAt: '2026-08-01', agreedAmount: '90', inspectionForwardedAt: '', inspectionDate: '', modalityCode: '', opinionCode: '', quotationStatusCode: '', quotationDate: '', partsSupplierText: '', providerId: '', finalAmountForWorkshop: '' };
+    const form = { presentedAt: '2026-08-01', agreedAmount: '90', inspectionForwardedAt: '', inspectionDate: '', modalityCode: '', opinionCode: '', quotationStatusCode: '', quotationDate: '', agreementDate: '', passedToPaymentsAt: '', partsSupplierText: '', providerId: '', finalAmountForWorkshop: '' };
     expect(buildProcessingPatch(form, processing)).toEqual({ agreedAmount: 90 });
   });
 
   it('does not overwrite hidden processing fields', () => {
     const processing = { version: 4, presentedAt: '2026-08-01', opinionCode: 'APROBADO', finalAmountForWorkshop: 250 };
-    const form = { presentedAt: '2026-08-01', inspectionForwardedAt: '', inspectionDate: '', modalityCode: '', quotationStatusCode: '', quotationDate: '', agreedAmount: '', partsSupplierText: '', providerId: '' };
+    const form = { presentedAt: '2026-08-01', inspectionForwardedAt: '', inspectionDate: '', modalityCode: '', quotationStatusCode: '', quotationDate: '', agreedAmount: '', agreementDate: '', passedToPaymentsAt: '', partsSupplierText: '', providerId: '' };
 
     expect(buildProcessingPatch(form, processing)).toEqual({});
   });
@@ -76,6 +76,19 @@ describe('ProcedureSection processing contract', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
 
     await waitFor(() => expect(requestJson).toHaveBeenCalledWith('/cases/42/insurance-processing', expect.objectContaining({ method: 'PATCH', body: expect.stringContaining('"opinionCode":"RECHAZADO"') })));
+  });
+
+  it('hydrates and saves the state-driving passed-to-payments date', async () => {
+    processing.passedToPaymentsDate = '2026-08-11';
+    processing.passedToPaymentsAt = null;
+    requestJson.mockResolvedValue({});
+    render(<ProcedureSection caseId="42" />);
+
+    expect(screen.getByLabelText('Fecha pasado a pagos')).toHaveValue('2026-08-11');
+    fireEvent.change(screen.getByLabelText('Fecha pasado a pagos'), { target: { value: '2026-08-12' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+
+    await waitFor(() => expect(requestJson).toHaveBeenCalledWith('/cases/42/insurance-processing', expect.objectContaining({ method: 'PATCH', body: expect.stringContaining('"passedToPaymentsAt":"2026-08-12"') })));
   });
 
   it('renders the lawyer controls with the canonical parts provision options and no secondary save button', () => {

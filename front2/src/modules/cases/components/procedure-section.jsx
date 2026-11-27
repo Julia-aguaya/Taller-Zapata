@@ -10,7 +10,7 @@ import { ProviderSelector } from '@/modules/cases/components/provider-selector';
 import { getLegalCase, getThirdParty, saveLegalCase, saveThirdParty } from '@/modules/cases/api/third-party-api';
 
 const BELOW_MINIMUM_CODE = 'PROCESSING_AMOUNT_BELOW_MINIMUM_CONFIRMATION_REQUIRED';
-const editableFields = ['presentedAt', 'inspectionForwardedAt', 'inspectionDate', 'modalityCode', 'quotationStatusCode', 'quotationDate', 'agreedAmount', 'partsAuthorizationCode', 'partsSupplierText', 'providerId'];
+const editableFields = ['presentedAt', 'inspectionForwardedAt', 'inspectionDate', 'modalityCode', 'quotationStatusCode', 'quotationDate', 'agreedAmount', 'agreementDate', 'passedToPaymentsAt', 'partsAuthorizationCode', 'partsSupplierText', 'providerId'];
 const partsAuthorizationOptions = [
   { value: 'TOTAL', label: 'Aprobados' },
   { value: 'PARCIAL', label: 'Aprobados parcial' },
@@ -27,15 +27,20 @@ const Field = ({ label, children, className = '' }) => (
 
 const formatCurrency = (value) => new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 }).format(Number(value) || 0);
 const toNumberOrNull = (value) => value === '' || value == null ? null : Number(value);
-const processingForm = (processing) => Object.fromEntries(editableFields.map((field) => [field, processing?.[field] ?? '']));
+const processingValue = (processing, field) => field === 'passedToPaymentsAt'
+  ? processing?.passedToPaymentsDate ?? processing?.passedToPaymentsAt ?? ''
+  : processing?.[field] ?? '';
+const processingForm = (processing) => Object.fromEntries(editableFields.map((field) => [field, processingValue(processing, field)]));
 
 export const isBelowMinimumConfirmationRequired = (error) => error?.payload?.code === BELOW_MINIMUM_CODE;
 
 export const buildProcessingPatch = (form, processing) => {
   const patch = {};
   for (const field of editableFields) {
-    const value = ['agreedAmount', 'finalAmountForWorkshop'].includes(field) ? toNumberOrNull(form[field]) : (form[field] === '' ? null : form[field]);
-    const previous = processing?.[field] ?? null;
+    const fieldValue = form[field] ?? '';
+    const value = ['agreedAmount', 'finalAmountForWorkshop'].includes(field) ? toNumberOrNull(fieldValue) : (fieldValue === '' ? null : fieldValue);
+    const previousValue = processingValue(processing, field);
+    const previous = previousValue === '' ? null : previousValue;
     if (value !== previous) patch[field] = value;
   }
   if (patch.partsSupplierText !== undefined && form.providerId === '') patch.providerId = null;
@@ -146,6 +151,8 @@ export const ProcedureSection = ({ caseId, thirdPartyWorkshop = false, hideGener
         <Field label="Cotizacion"><select aria-label="Cotizacion" value={form.quotationStatusCode} disabled={!hasPresentedAt} onChange={(event) => setField('quotationStatusCode', event.target.value)} className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm disabled:opacity-50"><option value="">-</option>{quotationStatuses.map((item) => <option key={item.code} value={item.code}>{item.name || item.code}</option>)}</select></Field>
         <Field label="Fecha cotizacion"><Input aria-label="Fecha cotizacion" type="date" value={form.quotationDate} disabled={!hasPresentedAt} onChange={(event) => setField('quotationDate', event.target.value)} /></Field>
         <Field label="Monto acordado"><Input aria-label="Monto acordado" type="number" min="0" step="0.01" value={form.agreedAmount} disabled={!hasPresentedAt} onChange={(event) => setField('agreedAmount', event.target.value)} /></Field>
+        <Field label="Fecha acuerdo"><Input aria-label="Fecha acuerdo" type="date" value={form.agreementDate} disabled={!hasPresentedAt} onChange={(event) => setField('agreementDate', event.target.value)} /></Field>
+        <Field label="Fecha pasado a pagos"><Input aria-label="Fecha pasado a pagos" type="date" value={form.passedToPaymentsAt} disabled={!hasPresentedAt} onChange={(event) => setField('passedToPaymentsAt', event.target.value)} /></Field>
         <Field label="A facturar Cia."><Input aria-label="A facturar Cia." value={derived.amountToBillCompany ?? ''} readOnly className="bg-muted/50 cursor-not-allowed" /></Field>
         <Field label="Proveedor de repuestos"><ProviderSelector value={form.partsSupplierText} providerId={form.providerId || null} disabled={!hasPresentedAt} onChange={({ providerId, snapshot }) => setForm((current) => ({ ...current, providerId: providerId ?? '', partsSupplierText: snapshot ?? '' }))} /></Field>
         {derived.includesParts ? <Field label="Autorización de aseguradora - repuestos"><select aria-label="Autorización de aseguradora - repuestos" value={form.partsAuthorizationCode} disabled={!hasPresentedAt} onChange={(event) => setField('partsAuthorizationCode', event.target.value)} className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm disabled:opacity-50"><option value="">Pendiente de respuesta</option>{partsAuthorizationOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Field> : null}

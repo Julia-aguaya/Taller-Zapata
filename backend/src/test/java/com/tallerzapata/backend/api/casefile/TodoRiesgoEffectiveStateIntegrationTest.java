@@ -65,6 +65,11 @@ class TodoRiesgoEffectiveStateIntegrationTest {
         assertProjection(caseId, "PASADO_A_PAGOS", "DAR_TURNO");
         assertThat(jdbcTemplate.queryForObject("SELECT fecha_acuerdo FROM todo_riesgo_state_facts WHERE caso_id = ?", String.class, caseId)).isEqualTo("2026-08-10");
         assertThat(jdbcTemplate.queryForObject("SELECT fecha_pasado_a_pagos FROM todo_riesgo_state_facts WHERE caso_id = ?", String.class, caseId)).isEqualTo("2026-08-11");
+        mockMvc.perform(get("/api/v1/cases/{caseId}/insurance-processing", caseId).header("X-User-Id", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.agreementDate").value("2026-08-10"))
+                .andExpect(jsonPath("$.passedToPaymentsDate").value("2026-08-11"))
+                .andExpect(jsonPath("$.passedToPaymentsAt").value("2026-08-11"));
         // El estado PAGADO exige un acuerdo positivo cubierto por pagos de la compania
         // (el pago con acuerdo en cero nunca cierra).
         upsertAgreedAmount(caseId, "50000");
