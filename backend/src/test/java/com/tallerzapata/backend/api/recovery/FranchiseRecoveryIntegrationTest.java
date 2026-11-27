@@ -364,6 +364,40 @@ class FranchiseRecoveryIntegrationTest {
         assertThat(jdbcTemplate.queryForObject("SELECT cuij FROM caso_legal WHERE caso_id = ?", String.class, 100L)).isEqualTo("CIUJ-RF-100");
     }
 
+    @Test
+    void shouldPersistLegalRecoverablesForLawyerManagedRecovery() throws Exception {
+        mockMvc.perform(put("/api/v1/cases/100/franchise-recovery").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(new FranchiseRecoveryUpsertRequest("ABOGADO", 101L, "0101TZ", "PROCEDE", null, new BigDecimal("100.00"), false, false, null, null, null, false, null, true))))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/v1/cases/100/legal-recoverables").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"concept\":\"Franquicia\",\"amount\":500,\"expectedPaymentDate\":\"2026-03-01\",\"effectivePaymentDate\":\"2026-03-03\",\"sumsToWorkshop\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.concept").value("Franquicia"))
+                .andExpect(jsonPath("$.amount").value(500))
+                .andExpect(jsonPath("$.expectedPaymentDate").value("2026-03-01"))
+                .andExpect(jsonPath("$.effectivePaymentDate").value("2026-03-03"))
+                .andExpect(jsonPath("$.sumsToWorkshop").value(true))
+                .andExpect(jsonPath("$.collectionStatusCode").value("COBRADO"));
+
+        mockMvc.perform(get("/api/v1/cases/100/legal-recoverables").header("X-User-Id", "3"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].concept").value("Franquicia"))
+                .andExpect(jsonPath("$[0].amount").value(500))
+                .andExpect(jsonPath("$[0].expectedPaymentDate").value("2026-03-01"))
+                .andExpect(jsonPath("$[0].effectivePaymentDate").value("2026-03-03"))
+                .andExpect(jsonPath("$[0].sumsToWorkshop").value(true));
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM legal_rubros_recuperables rubro JOIN caso_legal legal ON legal.id = rubro.caso_legal_id WHERE legal.caso_id = ? AND rubro.concepto = ?", Integer.class, 100L, "Franquicia")).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM movimientos_financieros WHERE caso_id = ? AND origen_flujo_codigo = 'LEGAL'", Integer.class, 100L)).isEqualTo(1);
+
+        saveRecovery("PROCEDE", false, false, null, new BigDecimal("100.00"));
+        mockMvc.perform(post("/api/v1/cases/100/legal-recoverables").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"concept\":\"Franquicia adicional\",\"amount\":100,\"sumsToWorkshop\":false}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("Rubros legales solo aplican a reclamos de terceros por abogado o recuperos gestionados por abogado"));
+    }
+
     private void saveRecovery(String opinion, boolean enablesRepair, boolean recoversClient, BigDecimal clientAmount, BigDecimal recoveryAmount) throws Exception {
         mockMvc.perform(put("/api/v1/cases/100/franchise-recovery").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsBytes(new FranchiseRecoveryUpsertRequest("TALLER", 101L, "0101TZ", opinion, null, recoveryAmount, enablesRepair, recoversClient, clientAmount, "PENDIENTE", null, false, null, true)))).andExpect(status().isOk());
     }
