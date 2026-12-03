@@ -18,7 +18,7 @@ const { toast } = vi.hoisted(() => ({ toast: { success: vi.fn(), error: vi.fn(),
 const session = { user: { displayName: 'Taller' }, authorities: ['presupuesto.ver', 'presupuesto.catalogo.gestionar', 'proveedor.ver', 'documento.subir', 'documento.relacionar'] };
 const budgetCatalogs = {
   taskCodes: [{ code: 'CHAPA', name: 'Chapa' }],
-  damageLevelCodes: [{ code: 'LEVE', name: 'Leve' }],
+  damageLevelCodes: [{ code: 'LEVE', name: 'Leve' }, { code: 'GRAVE', name: 'Grave' }],
   partDecisionCodes: [{ code: 'DEBE_REEMPLAZARSE', name: 'Debe reemplazarse' }, { code: 'PUEDE_REPARARSE', name: 'Puede repararse' }, { code: 'A_VERIFICAR', name: 'A verificar' }],
   actionCodes: [{ code: 'REPARAR', name: 'Reparar' }, { code: 'REEMPLAZAR_Y_PINTAR', name: 'Reemplazar y pintar' }],
 };
@@ -77,6 +77,8 @@ afterEach(() => {
     catalogsReady = true;
     budgetDocuments = [];
   budgetCatalogs.actionCodes = [{ code: 'REPARAR', name: 'Reparar' }, { code: 'REEMPLAZAR_Y_PINTAR', name: 'Reemplazar y pintar' }];
+  budgetCatalogs.damageLevelCodes = [{ code: 'LEVE', name: 'Leve' }, { code: 'GRAVE', name: 'Grave' }];
+  mockUpsertCaseBudget.mockClear();
   mockInvalidateQueries.mockClear();
   mockCreateBudgetActionType.mockReset();
   mockCreateBudgetActionType.mockImplementation(() => {
@@ -93,6 +95,31 @@ afterEach(() => {
 });
 
 describe('BudgetEditorPanel comparison tabs', () => {
+  it('requires an explicit action and damage level, then preserves the selected values after reopening', async () => {
+    const view = render(<BudgetEditorPanel caseId="42" caseDetail={particularCaseDetail} workshopInfo={{}} />);
+    const action = screen.getByRole('combobox', { name: /Acción para/ });
+    const damage = screen.getByRole('combobox', { name: /Nivel de daño para/ });
+
+    expect(action).toHaveValue('');
+    expect(damage).toHaveValue('');
+    expect(screen.getByRole('option', { name: 'Seleccioná una acción' })).toHaveValue('');
+    expect(screen.getByRole('option', { name: 'Seleccioná un nivel de daño' })).toHaveValue('');
+
+    fireEvent.change(screen.getByPlaceholderText('Ej: Guardabarros del. der.'), { target: { value: 'Puerta' } });
+    fireEvent.change(action, { target: { value: 'REPARAR' } });
+    fireEvent.change(damage, { target: { value: 'GRAVE' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+
+    await waitFor(() => expect(mockUpsertCaseBudget).toHaveBeenCalledWith('42', expect.objectContaining({
+      items: [expect.objectContaining({ affectedPiece: 'Puerta', actionCode: 'REPARAR', damageLevelCode: 'GRAVE' })],
+    })));
+
+    view.unmount();
+    render(<BudgetEditorPanel caseId="42" budget={{ items: mockUpsertCaseBudget.mock.calls[0][1].items }} caseDetail={particularCaseDetail} workshopInfo={{}} />);
+    expect(screen.getByRole('combobox', { name: /Acción para/ })).toHaveValue('REPARAR');
+    expect(screen.getByRole('combobox', { name: /Nivel de daño para/ })).toHaveValue('GRAVE');
+  });
+
   it('creates an action type, selects it in the edited item, and keeps the remaining budget data', async () => {
     render(<BudgetEditorPanel caseId="42" budget={validBudget} caseDetail={particularCaseDetail} workshopInfo={{}} />);
     fireEvent.change(screen.getByPlaceholderText('Ej: Guardabarros del. der.'), { target: { value: 'Capot' } });

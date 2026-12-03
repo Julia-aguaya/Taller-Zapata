@@ -36,17 +36,16 @@ const replacementDecisionLabel = (option) => {
   return option.name;
 };
 
-const createEmptyItem = (visualOrder = 1, defaults = {}) => ({
+const createEmptyItem = (visualOrder = 1) => ({
   id: null, visualOrder, affectedPiece: '', taskCode: 'CHAPA',
-  damageLevelCode: defaults.damageLevelCode || '', partDecisionCode: '',
-  actionCode: defaults.actionCode || '', requiresReplacement: false,
+  damageLevelCode: '', partDecisionCode: '', actionCode: '', requiresReplacement: false,
   partValue: '0', estimatedHours: '0', laborAmount: '0', active: true, providerId: null, providerSnapshot: null,
 });
 
 const toItemState = (item) => ({
   id: item.id, visualOrder: item.visualOrder, affectedPiece: item.affectedPiece || '',
-  taskCode: item.taskCode || 'CHAPA', damageLevelCode: item.damageLevelCode || 'LEVE',
-  partDecisionCode: item.partDecisionCode || '', actionCode: item.actionCode || 'REPARAR',
+  taskCode: item.taskCode || 'CHAPA', damageLevelCode: item.damageLevelCode || '',
+  partDecisionCode: item.partDecisionCode || '', actionCode: item.actionCode || '',
   requiresReplacement: Boolean(item.requiresReplacement),
   partValue: item.partValue?.toString?.() || '0', estimatedHours: item.estimatedHours?.toString?.() || '0',
   laborAmount: item.laborAmount?.toString?.() || '0', active: item.active ?? true, providerId: item.providerId || null, providerSnapshot: item.providerSnapshot || null,
@@ -71,15 +70,9 @@ export const BudgetEditorPanel = ({ caseId, budget, caseDetail, workshopInfo, on
   const queryClient = useQueryClient();
   const { session } = useSession();
   const catalogsQuery = useQuery({ queryKey: ['budget', 'catalogs'], queryFn: getBudgetCatalogs });
-  const taskOptions = catalogsQuery.data?.taskCodes ?? emptyOptions;
   const damageOptions = catalogsQuery.data?.damageLevelCodes ?? emptyOptions;
   const decisionOptions = catalogsQuery.data?.partDecisionCodes ?? emptyOptions;
   const actionOptions = catalogsQuery.data?.actionCodes ?? emptyOptions;
-
-  const defaults = useMemo(() => ({
-    taskCode: taskOptions[0]?.code || '', damageLevelCode: damageOptions[0]?.code || '',
-    partDecisionCode: decisionOptions[0]?.code || '', actionCode: actionOptions[0]?.code || '',
-  }), [actionOptions, damageOptions, decisionOptions, taskOptions]);
 
   const toHeaderState = useMemo(() => (budget) => ({
     budgetDate: budget?.budgetDate || new Date().toISOString().slice(0, 10),
@@ -108,8 +101,7 @@ export const BudgetEditorPanel = ({ caseId, budget, caseDetail, workshopInfo, on
   }), [session, caseDetail]);
 
   const [header, setHeader] = useState(() => toHeaderState(budget));
-  const [items, setItems] = useState(() => (budget?.items?.some((item) => item.active !== false) ? budget.items.filter((item) => item.active !== false).map(toItemState) : [createEmptyItem(1, defaults)]));
-  const defaultsRef = useRef(defaults);
+  const [items, setItems] = useState(() => (budget?.items?.some((item) => item.active !== false) ? budget.items.filter((item) => item.active !== false).map(toItemState) : [createEmptyItem(1)]));
   const [activeTab, setActiveTab] = useState('content');
   const [comparisonAnnouncement, setComparisonAnnouncement] = useState('');
   const [actionItemIndex, setActionItemIndex] = useState(null);
@@ -131,8 +123,7 @@ export const BudgetEditorPanel = ({ caseId, budget, caseDetail, workshopInfo, on
     window.setTimeout(() => document.getElementById(`budget-tab-${nextTab}`)?.focus(), 0);
   };
 
-  useEffect(() => { defaultsRef.current = defaults; }, [defaults]);
-  useEffect(() => { setHeader(toHeaderState(budget)); setItems(budget?.items?.some((item) => item.active !== false) ? budget.items.filter((item) => item.active !== false).map(toItemState) : [createEmptyItem(1, defaultsRef.current)]); }, [budget, toHeaderState]);
+  useEffect(() => { setHeader(toHeaderState(budget)); setItems(budget?.items?.some((item) => item.active !== false) ? budget.items.filter((item) => item.active !== false).map(toItemState) : [createEmptyItem(1)]); }, [budget, toHeaderState]);
 
   const normalizedItems = useMemo(() => items, [items]);
   const incompleteLines = useMemo(() => normalizedItems.filter((i) => !i.affectedPiece?.trim() || !i.actionCode?.trim() || !i.damageLevelCode?.trim()), [normalizedItems]);
@@ -414,8 +405,8 @@ export const BudgetEditorPanel = ({ caseId, budget, caseDetail, workshopInfo, on
               {normalizedItems.map((item, index) => (
                 <tr key={`${item.id || 'new'}-${index}`} className="border-t border-border/40 hover:bg-accent/20">
                   <td className="px-4 py-2"><Input className="h-10 rounded-xl text-sm" value={item.affectedPiece} onChange={(e) => updateItem(setItems, index, 'affectedPiece', e.target.value)} placeholder="Ej: Guardabarros del. der." /></td>
-                  <td className="px-4 py-2"><select aria-label={`Acción para ${item.affectedPiece || `línea ${index + 1}`}`} className="h-10 w-full min-w-[130px] rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-primary" value={item.actionCode} onChange={(e) => e.target.value === '__ADD_ACTION_TYPE__' ? openActionCreation(index) : updateItem(setItems, index, 'actionCode', e.target.value)}>{actionOptions.map((o) => <option key={o.code} value={o.code}>{o.name}</option>)}{canManageActionCatalog ? <option value="__ADD_ACTION_TYPE__">Agregar tipo de acción</option> : null}</select></td>
-                  <td className="px-4 py-2"><select className="h-10 w-full min-w-[130px] rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-primary" value={item.damageLevelCode} onChange={(e) => updateItem(setItems, index, 'damageLevelCode', e.target.value)}>{damageOptions.map((o) => <option key={o.code} value={o.code}>{o.name}</option>)}</select></td>
+                  <td className="px-4 py-2"><select aria-label={`Acción para ${item.affectedPiece || `línea ${index + 1}`}`} className="h-10 w-full min-w-[130px] rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-primary" value={item.actionCode} onChange={(e) => e.target.value === '__ADD_ACTION_TYPE__' ? openActionCreation(index) : updateItem(setItems, index, 'actionCode', e.target.value)}><option value="">Seleccioná una acción</option>{actionOptions.map((o) => <option key={o.code} value={o.code}>{o.name}</option>)}{canManageActionCatalog ? <option value="__ADD_ACTION_TYPE__">Agregar tipo de acción</option> : null}</select></td>
+                  <td className="px-4 py-2"><select aria-label={`Nivel de daño para ${item.affectedPiece || `línea ${index + 1}`}`} className="h-10 w-full min-w-[130px] rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-primary" value={item.damageLevelCode} onChange={(e) => updateItem(setItems, index, 'damageLevelCode', e.target.value)}><option value="">Seleccioná un nivel de daño</option>{damageOptions.map((o) => <option key={o.code} value={o.code}>{o.name}</option>)}</select></td>
                   <td className="px-4 py-2"><select aria-label={`Decisión para ${item.affectedPiece || `línea ${index + 1}`}`} className="h-10 w-full min-w-[110px] rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-primary" value={item.partDecisionCode} onChange={(e) => updateItem(setItems, index, 'partDecisionCode', e.target.value)}><option value="">Definí una decisión</option>{decisionOptions.map((o) => <option key={o.code} value={o.code} disabled={o.code === 'A_VERIFICAR'}>{replacementDecisionLabel(o)}</option>)}</select></td>
                   <td className="min-w-[220px] px-4 py-2"><ProviderSelector value={item.providerSnapshot || ''} providerId={item.providerId} canSearch={canViewProviders} allowManual={false} ariaLabel={`Proveedor para ${item.affectedPiece || `línea ${index + 1}`}`} onChange={({ providerId, snapshot }) => setItems((current) => current.map((entry, entryIndex) => entryIndex === index ? { ...entry, providerId, providerSnapshot: snapshot } : entry))} /></td>
                   <td className="px-4 py-2"><Input className="h-10 w-28 rounded-xl text-right text-sm" type="number" min="0" step="0.01" value={item.partValue} onChange={(e) => updateItem(setItems, index, 'partValue', e.target.value)} /></td>
@@ -426,7 +417,7 @@ export const BudgetEditorPanel = ({ caseId, budget, caseDetail, workshopInfo, on
           </table>
         </div>
         <div className="border-t border-border/40 px-4 py-3">
-          <Button variant="ghost" size="sm" disabled={lastLineIncomplete} onClick={() => setItems((c) => [...c, createEmptyItem(Math.max(0, ...c.map((item) => item.visualOrder)) + 1, defaults)])}><Plus className="mr-1.5 h-4 w-4" />+ Agregar tarea</Button>
+          <Button variant="ghost" size="sm" disabled={lastLineIncomplete} onClick={() => setItems((c) => [...c, createEmptyItem(Math.max(0, ...c.map((item) => item.visualOrder)) + 1)])}><Plus className="mr-1.5 h-4 w-4" />+ Agregar tarea</Button>
           {lastLineIncomplete ? <span className="ml-3 text-xs text-amber-600">Completá la línea actual antes de agregar otra.</span> : null}
         </div>
        </div>
