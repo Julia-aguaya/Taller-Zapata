@@ -166,32 +166,32 @@ public class CaseVisibleStateResolver {
         if ("PARTICULAR".equals(normalizeCode(caseType.getCode()))) {
             return particularEffectiveStateRepository.findById(caseEntity.getId()).map(state -> {
                 Map<String, CaseVisibleStateResponse> result = new LinkedHashMap<>();
-                result.put(DOMAIN_TRAMITE, buildVisibleState(DOMAIN_TRAMITE, state.getProcedureCode(), state.getProcedureTerminalOverrideCode()));
-                result.put(DOMAIN_REPARACION, buildVisibleState(DOMAIN_REPARACION, state.getRepairCode(), state.getRepairTerminalOverrideCode()));
+                result.put(DOMAIN_TRAMITE, buildVisibleState(DOMAIN_TRAMITE, state.getProcedureCode(), normalizeCode(caseEntity.getVisibleCaseStateOverrideCode())));
+                result.put(DOMAIN_REPARACION, buildVisibleState(DOMAIN_REPARACION, state.getRepairCode(), normalizeCode(caseEntity.getVisibleRepairStateOverrideCode())));
                 return result;
             }).orElseGet(() -> Map.of(
-                    DOMAIN_TRAMITE, buildVisibleState(DOMAIN_TRAMITE, "INGRESADO", null),
-                    DOMAIN_REPARACION, buildVisibleState(DOMAIN_REPARACION, "EN_TRAMITE", null)
+                    DOMAIN_TRAMITE, buildVisibleState(DOMAIN_TRAMITE, "INGRESADO", normalizeCode(caseEntity.getVisibleCaseStateOverrideCode())),
+                    DOMAIN_REPARACION, buildVisibleState(DOMAIN_REPARACION, "EN_TRAMITE", normalizeCode(caseEntity.getVisibleRepairStateOverrideCode()))
             ));
         }
         if (insuranceRepairCasePolicy.usesTodoRiesgoEffectiveState(caseType.getCode())) {
             return todoRiesgoEffectiveStateRepository.findByCaseId(caseEntity.getId()).map(state -> {
                 Map<String, CaseVisibleStateResponse> result = new LinkedHashMap<>();
-                result.put(DOMAIN_TRAMITE, buildVisibleState(DOMAIN_TRAMITE, state.getProcedureCode(), null));
+                result.put(DOMAIN_TRAMITE, buildVisibleState(DOMAIN_TRAMITE, state.getProcedureCode(), normalizeCode(caseEntity.getVisibleCaseStateOverrideCode())));
                 result.put(DOMAIN_REPARACION, buildVisibleState(DOMAIN_REPARACION, state.getRepairCode(), normalizeCode(caseEntity.getVisibleRepairStateOverrideCode())));
                 return result;
             }).orElseGet(() -> Map.of(
-                    DOMAIN_TRAMITE, buildVisibleState(DOMAIN_TRAMITE, "SIN_PRESENTAR", null),
+                    DOMAIN_TRAMITE, buildVisibleState(DOMAIN_TRAMITE, "SIN_PRESENTAR", normalizeCode(caseEntity.getVisibleCaseStateOverrideCode())),
                     DOMAIN_REPARACION, buildVisibleState(DOMAIN_REPARACION, "EN_TRAMITE", normalizeCode(caseEntity.getVisibleRepairStateOverrideCode()))
             ));
         }
         if ("CLEAS".equals(normalizeCode(caseType.getCode()))) {
             return cleasEffectiveStateRepository.findByCaseId(caseEntity.getId()).map(state -> {
                 Map<String, CaseVisibleStateResponse> result = new LinkedHashMap<>();
-                result.put(DOMAIN_TRAMITE, buildVisibleState(DOMAIN_TRAMITE, state.getProcedureCode(), state.getProcedureTerminalOverrideCode()));
-                result.put(DOMAIN_REPARACION, buildVisibleState(DOMAIN_REPARACION, state.getRepairCode(), state.getRepairTerminalOverrideCode()));
+                result.put(DOMAIN_TRAMITE, buildVisibleState(DOMAIN_TRAMITE, state.getProcedureCode(), normalizeCode(caseEntity.getVisibleCaseStateOverrideCode())));
+                result.put(DOMAIN_REPARACION, buildVisibleState(DOMAIN_REPARACION, state.getRepairCode(), normalizeCode(caseEntity.getVisibleRepairStateOverrideCode())));
                 return result;
-            }).orElseGet(() -> Map.of(DOMAIN_TRAMITE, buildVisibleState(DOMAIN_TRAMITE, "SIN_PRESENTAR", null), DOMAIN_REPARACION, buildVisibleState(DOMAIN_REPARACION, "EN_TRAMITE", null)));
+            }).orElseGet(() -> Map.of(DOMAIN_TRAMITE, buildVisibleState(DOMAIN_TRAMITE, "SIN_PRESENTAR", normalizeCode(caseEntity.getVisibleCaseStateOverrideCode())), DOMAIN_REPARACION, buildVisibleState(DOMAIN_REPARACION, "EN_TRAMITE", normalizeCode(caseEntity.getVisibleRepairStateOverrideCode()))));
         }
 
         Optional<InsuranceProcessingEntity> insuranceProcessing = insuranceProcessingRepository.findByCaseId(caseEntity.getId());

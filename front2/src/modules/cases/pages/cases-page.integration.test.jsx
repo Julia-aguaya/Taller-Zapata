@@ -242,7 +242,7 @@ describe('CasesPage integration', () => {
     await user.selectOptions(screen.getByLabelText('Sucursal'), '2');
     await user.click(screen.getByRole('button', { name: 'Aplicar filtros' }));
 
-    await waitFor(() => expect(listCases).toHaveBeenLastCalledWith({ size: 200, branchId: 2 }));
+    await waitFor(() => expect(listCases).toHaveBeenLastCalledWith({ page: 0, size: 100, branchId: 2 }));
     expect(screen.queryByText('Cargando carpetas...')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Filtros avanzados · 1' })).toBeInTheDocument();
 
@@ -264,7 +264,7 @@ describe('CasesPage integration', () => {
     await user.selectOptions(screen.getByLabelText('Sucursal'), '1');
     await user.click(screen.getByRole('button', { name: 'Aplicar filtros' }));
 
-    await waitFor(() => expect(listCases).toHaveBeenLastCalledWith({ size: 200, branchId: 1 }));
+    await waitFor(() => expect(listCases).toHaveBeenLastCalledWith({ page: 0, size: 100, branchId: 1 }));
 
     setMainCasesState({ branchId: 1 }, {
       isLoading: false,
@@ -300,7 +300,7 @@ describe('CasesPage integration', () => {
     await user.selectOptions(screen.getByLabelText('Estado de pago'), 'PENDIENTE');
     await user.click(screen.getByRole('button', { name: 'Aplicar filtros' }));
 
-    await waitFor(() => expect(listCases).toHaveBeenLastCalledWith({ size: 200, branchId: 1, paymentStateCode: 'PENDIENTE' }));
+    await waitFor(() => expect(listCases).toHaveBeenLastCalledWith({ page: 0, size: 100, branchId: 1, paymentStateCode: 'PENDIENTE' }));
     await waitFor(() => expect(screen.queryByText('CAR-002')).not.toBeInTheDocument());
   });
 

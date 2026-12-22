@@ -37,14 +37,13 @@ class CleasEffectiveStateIntegrationTest {
     }
 
     @Test
-    void persistsTerminalOverridesAndExposesThemThroughCaseStates() throws Exception {
+    void persistsManualOverridesAndExposesThemThroughCaseStates() throws Exception {
         long caseId = createCase();
         mockMvc.perform(put("/api/v1/cases/{caseId}/visible-states", caseId).header("X-User-Id", "1")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"domain\":\"tramite\",\"stateCode\":\"RECHAZADO\",\"reason\":\"Dictamen desfavorable\"}"))
                 .andExpect(status().isOk());
 
-        assertThat(jdbcTemplate.queryForObject("SELECT tramite_terminal_override_codigo FROM cleas_effective_state WHERE caso_id = ?", String.class, caseId)).isEqualTo("RECHAZADO");
-        assertThat(jdbcTemplate.queryForObject("SELECT cause FROM cleas_effective_state_history WHERE caso_id = ? ORDER BY id DESC LIMIT 1", String.class, caseId)).isEqualTo("OVERRIDE");
+        assertThat(jdbcTemplate.queryForObject("SELECT estado_visible_tramite_override_codigo FROM casos WHERE id = ?", String.class, caseId)).isEqualTo("RECHAZADO");
         mockMvc.perform(get("/api/v1/cases/{caseId}", caseId).header("X-User-Id", "1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.visibleTramiteState.code").value("RECHAZADO"));
@@ -52,7 +51,7 @@ class CleasEffectiveStateIntegrationTest {
         mockMvc.perform(put("/api/v1/cases/{caseId}/visible-states", caseId).header("X-User-Id", "1")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"domain\":\"tramite\",\"stateCode\":null,\"reason\":\"Reabrir calculo\"}"))
                 .andExpect(status().isOk());
-        assertThat(jdbcTemplate.queryForObject("SELECT tramite_terminal_override_codigo FROM cleas_effective_state WHERE caso_id = ?", String.class, caseId)).isNull();
+        assertThat(jdbcTemplate.queryForObject("SELECT estado_visible_tramite_override_codigo FROM casos WHERE id = ?", String.class, caseId)).isNull();
     }
 
     @Test

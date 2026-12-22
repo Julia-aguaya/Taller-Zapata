@@ -844,7 +844,7 @@ describe('CaseWorkspacePage UI', () => {
     expect(screen.getByTestId('workspace-tabs-scroll')).toHaveClass('overflow-x-auto');
   });
 
-  it('limita los overrides de PARTICULAR y permite volver a automático', async () => {
+  it('permite todos los estados manuales de PARTICULAR y volver a automático', async () => {
     const user = userEvent.setup();
     mockOverrideVisibleState.mockResolvedValue(undefined);
     await renderPage({
@@ -857,10 +857,9 @@ describe('CaseWorkspacePage UI', () => {
 
     await user.click(screen.getByRole('button', { name: /trámite: rechazado/i }));
 
-    expect(screen.queryByRole('option', { name: 'Sin presentar' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: 'Acordado' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: 'Pagado' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: 'Reparado' })).not.toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Sin presentar' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Acordado' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Pagado' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Desistido' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /volver a automático/i }));
 
@@ -868,7 +867,7 @@ describe('CaseWorkspacePage UI', () => {
     expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: ['cases'] });
   });
 
-  it.each(['TODO_RIESGO', 'GRANIZO'])('permite revertir el override de reparación, pero no alterar manualmente el trámite: %s', async (caseTypeCode) => {
+  it.each(['TODO_RIESGO', 'GRANIZO', 'RECLAMO_TERCEROS', 'RECLAMO_TERCEROS_ABOGADO', 'RECUPERO_FRANQUICIA', 'CLEAS'])('permite cambiar cada estado de forma independiente: %s', async (caseTypeCode) => {
     const user = userEvent.setup();
     await renderPage({
       ...baseWorkspace,
@@ -882,15 +881,16 @@ describe('CaseWorkspacePage UI', () => {
 
     const tramiteButton = screen.getByRole('button', { name: /trámite: pagado/i });
     const repairButton = screen.getByRole('button', { name: /reparación: no debe repararse/i });
-    expect(tramiteButton).toBeDisabled();
+    expect(tramiteButton).toBeEnabled();
     expect(repairButton).toBeEnabled();
     await user.click(tramiteButton);
-    expect(screen.queryByText('Cambiar estado de Trámite')).not.toBeInTheDocument();
+    expect(screen.getByText('Cambiar estado de Trámite')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /cancelar/i }));
     await user.click(repairButton);
     expect(screen.getByText('Cambiar estado de Reparación')).toBeInTheDocument();
   });
 
-  it('mantiene los estados de RECLAMO_TERCEROS Taller como proyección automática', async () => {
+  it('habilita los estados de RECLAMO_TERCEROS Taller para usuarios con permiso', async () => {
     await renderPage({
       ...baseWorkspace,
       caseDetail: {
@@ -901,8 +901,8 @@ describe('CaseWorkspacePage UI', () => {
       },
     });
 
-    expect(screen.getByRole('button', { name: /trámite: acordado/i })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /reparación: faltan repuestos/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /trámite: acordado/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /reparación: faltan repuestos/i })).toBeEnabled();
   });
 
   it('passes the workspace case detail to the lawyer editor', async () => {

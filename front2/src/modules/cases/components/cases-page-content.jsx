@@ -67,6 +67,11 @@ export const CasesPageContent = ({
   pendingTasksUnavailable = false,
   requestErrorMessage = '',
   totalCount,
+  page = 0,
+  pageSize = items.length,
+  totalPages = 0,
+  onPreviousPage,
+  onNextPage,
   filterSourceItems = items,
   onApplyFilters,
   onOpenCase,
@@ -158,7 +163,9 @@ export const CasesPageContent = ({
   };
 
   const hasDraftFilters = Object.values(draftFilters).some(Boolean);
-  const activeSummary = getRenderedResultsLabel(renderedCount, totalCount ?? items.length, hasActiveFilters);
+  const activeSummary = totalPages > 1
+    ? `Mostrando ${renderedCount === 0 ? 0 : page * pageSize + 1}-${page * pageSize + renderedCount} de ${totalCount ?? 0} carpetas`
+    : getRenderedResultsLabel(renderedCount, totalCount ?? items.length, hasActiveFilters);
 
   return (
     <div className="space-y-5">
@@ -473,6 +480,14 @@ export const CasesPageContent = ({
           </TableBody>
         </Table>
       )}
+
+      {totalPages > 1 ? (
+        <div className="flex items-center justify-between gap-3">
+          <Button type="button" variant="outline" onClick={onPreviousPage} disabled={page === 0}>Anterior</Button>
+          <span className="text-sm text-muted-foreground">Página {page + 1} de {totalPages}</span>
+          <Button type="button" variant="outline" onClick={onNextPage} disabled={page + 1 >= totalPages}>Siguiente</Button>
+        </div>
+      ) : null}
 
       <Dialog
         open={Boolean(caseToDelete)}

@@ -195,6 +195,27 @@ describe('CasesPageContent', () => {
     expect(screen.getByText('CAR-002')).toBeInTheDocument();
   });
 
+  it('muestra controles de página y conserva el total filtrado', async () => {
+    const user = userEvent.setup();
+    const onPreviousPage = vi.fn();
+    const onNextPage = vi.fn();
+    renderView({
+      items: [baseItems[1]],
+      totalCount: 101,
+      page: 1,
+      pageSize: 100,
+      totalPages: 2,
+      onPreviousPage,
+      onNextPage,
+    });
+
+    expectRenderedResultsLabel('Mostrando 101-101 de 101 carpetas');
+    expect(screen.getByText('Página 2 de 2')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Anterior' }));
+    expect(onPreviousPage).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: 'Siguiente' })).toBeDisabled();
+  });
+
   it('mantiene opciones de sucursal y otros selects aunque los resultados ya vengan filtrados', async () => {
     const user = userEvent.setup();
     const onApplyFilters = vi.fn();

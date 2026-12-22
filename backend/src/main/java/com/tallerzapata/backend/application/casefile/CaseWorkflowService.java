@@ -110,43 +110,12 @@ public class CaseWorkflowService {
         caseVisibleStateResolver.validateOverrideCode(domain, stateCode);
         requireReasonForTerminalOverride(stateCode, request.reason());
 
-        if (isParticular(caseEntity)) {
-            if (stateCode != null && !"RECHAZADO".equals(stateCode) && !"DESISTIDO".equals(stateCode)) {
-                throw new ConflictException("PARTICULAR solo admite overrides terminales");
-            }
-            particularEffectiveStateRecalculator.override(caseId, domain, stateCode, currentUser.id(), request.reason());
-        } else if (isInsuranceRepair(caseEntity)) {
-            if (!"reparacion".equals(domain) || (stateCode != null && !List.of("NO_DEBE_REPARARSE", "RECHAZADO", "DESISTIDO").contains(stateCode))) {
-                throw new ConflictException("La reparacion con seguro solo admite No debe repararse, Rechazado o Desistido mediante una acción con motivo");
-            }
-            if ("RECHAZADO".equals(stateCode) || "DESISTIDO".equals(stateCode)) {
-                caseEntity.setVisibleRepairStateOverrideCode(stateCode);
-                caseRepository.save(caseEntity);
-            } else if (stateCode == null) {
-                if (List.of("RECHAZADO", "DESISTIDO").contains(caseEntity.getVisibleRepairStateOverrideCode())) {
-                    caseEntity.setVisibleRepairStateOverrideCode(null);
-                    caseRepository.save(caseEntity);
-                } else {
-                    requireGlobalAdmin(currentUser);
-                    todoRiesgoEffectiveStateRecalculator.revertNoRepair(caseId, request.reason(), currentUser.id());
-                }
-            } else {
-                requireGlobalAdmin(currentUser);
-                requireNoRepairPartsEligible(caseId);
-                todoRiesgoEffectiveStateRecalculator.markNoRepair(caseId, request.reason(), currentUser.id());
-                notifyGlobalAdminsNoRepair(caseEntity, currentUser, request.reason());
-            }
-        } else if (isCleas(caseEntity)) {
-            if (stateCode != null && !List.of("RECHAZADO", "DESISTIDO").contains(stateCode)) {
-                throw new ConflictException("CLEAS solo admite overrides terminales");
-            }
-            cleasEffectiveStateRecalculator.override(caseId, domain, stateCode, currentUser.id(), request.reason());
-        } else if ("tramite".equals(domain)) {
+        if ("tramite".equals(domain)) {
             caseEntity.setVisibleCaseStateOverrideCode(stateCode);
         } else {
             caseEntity.setVisibleRepairStateOverrideCode(stateCode);
         }
-        if (!isParticular(caseEntity) && !isInsuranceRepair(caseEntity)) caseRepository.save(caseEntity);
+        caseRepository.save(caseEntity);
 
         Map<String, Object> after = new LinkedHashMap<>();
         after.put("domain", domain);

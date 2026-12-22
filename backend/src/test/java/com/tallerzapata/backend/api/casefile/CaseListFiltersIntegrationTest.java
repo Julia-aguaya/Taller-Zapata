@@ -59,6 +59,27 @@ class CaseListFiltersIntegrationTest {
     }
 
     @Test
+    void paginatesTheCompleteFilteredSetWithStableOrder() throws Exception {
+        mockMvc.perform(get("/api/v1/cases")
+                        .header("X-User-Id", "1")
+                        .param("folderStatus", "Abiertas")
+                        .param("page", "0")
+                        .param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.totalPages").value(2))
+                .andExpect(jsonPath("$.items[0].id").value(101));
+
+        mockMvc.perform(get("/api/v1/cases")
+                        .header("X-User-Id", "1")
+                        .param("folderStatus", "Abiertas")
+                        .param("page", "1")
+                        .param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(100));
+    }
+
+    @Test
     void shouldFilterCasesByTypeVisibleStatesAndPaymentState() throws Exception {
         mockMvc.perform(get("/api/v1/cases")
                         .header("X-User-Id", "1")

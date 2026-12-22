@@ -50,7 +50,7 @@ class ParticularVisibleStateIntegrationTest {
     }
 
     @Test
-    void createsProjectionAndPersistsManualOverrideRevertAndReadContract() throws Exception {
+    void persistsManualOverrideIndependentlyFromTheProjectionAndReadContract() throws Exception {
         long caseId = createCase("PARTICULAR");
         assertProjection(caseId, "INGRESADO", "EN_TRAMITE");
         assertThat(countHistory(caseId)).isEqualTo(1);
@@ -58,10 +58,8 @@ class ParticularVisibleStateIntegrationTest {
         mockMvc.perform(put("/api/v1/cases/{caseId}/visible-states", caseId).header("X-User-Id", "1")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"domain\":\"reparacion\",\"stateCode\":\"RECHAZADO\",\"reason\":\"Peritaje rechazado\"}"))
                 .andExpect(status().isOk());
-        assertProjection(caseId, "INGRESADO", "RECHAZADO");
-        assertThat(countHistory(caseId)).isEqualTo(2);
-        assertThat(jdbcTemplate.queryForObject("SELECT actor_usuario_id FROM particular_effective_state_history WHERE caso_id = ? ORDER BY id DESC LIMIT 1", Long.class, caseId)).isEqualTo(1L);
-        assertThat(jdbcTemplate.queryForObject("SELECT reason FROM particular_effective_state_history WHERE caso_id = ? ORDER BY id DESC LIMIT 1", String.class, caseId)).isEqualTo("Peritaje rechazado");
+        assertProjection(caseId, "INGRESADO", "EN_TRAMITE");
+        assertThat(jdbcTemplate.queryForObject("SELECT estado_visible_reparacion_override_codigo FROM casos WHERE id = ?", String.class, caseId)).isEqualTo("RECHAZADO");
 
         mockMvc.perform(get("/api/v1/cases/{caseId}", caseId).header("X-User-Id", "1"))
                 .andExpect(status().isOk())
@@ -71,18 +69,21 @@ class ParticularVisibleStateIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"domain\":\"reparacion\",\"stateCode\":null,\"reason\":\"Vuelve a calculo automatico\"}"))
                 .andExpect(status().isOk());
         assertProjection(caseId, "INGRESADO", "EN_TRAMITE");
-        assertThat(countHistory(caseId)).isEqualTo(3);
-        assertThat(jdbcTemplate.queryForObject("SELECT cause FROM particular_effective_state_history WHERE caso_id = ? ORDER BY id DESC LIMIT 1", String.class, caseId)).isEqualTo("OVERRIDE_REVERT");
+        assertThat(jdbcTemplate.queryForObject("SELECT estado_visible_reparacion_override_codigo FROM casos WHERE id = ?", String.class, caseId)).isNull();
     }
 
     @Test
-    void rejectsNonTerminalParticularOverrideAndKeepsHistoryAppendOnly() throws Exception {
+    void acceptsNonTerminalParticularOverrideWithoutChangingTheOtherDomain() throws Exception {
         long caseId = createCase("PARTICULAR");
         int before = countHistory(caseId);
         mockMvc.perform(put("/api/v1/cases/{caseId}/visible-states", caseId).header("X-User-Id", "1")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"domain\":\"reparacion\",\"stateCode\":\"CON_TURNO\",\"reason\":\"No permitido\"}"))
-                .andExpect(status().isConflict());
+                .andExpect(status().isOk());
         assertThat(countHistory(caseId)).isEqualTo(before);
+        mockMvc.perform(get("/api/v1/cases/{caseId}", caseId).header("X-User-Id", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.visibleTramiteState.code").value("INGRESADO"))
+                .andExpect(jsonPath("$.visibleRepairState.code").value("CON_TURNO"));
     }
 
     @Test
@@ -121,7 +122,7 @@ class ParticularVisibleStateIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"domain\":\"reparacion\",\"stateCode\":\"RECHAZADO\",\"reason\":\"Auditoria\"}"))
                 .andExpect(status().isOk());
 
-        assertThat(countHistory(caseId)).isEqualTo(2);
+        assertThat(countHistory(caseId)).isEqualTo(1);
         assertThat(jdbcTemplate.queryForObject("SELECT new_reparacion_codigo FROM particular_effective_state_history WHERE id = ?", String.class, firstHistoryId)).isEqualTo(firstRepair);
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(DISTINCT id) FROM particular_effective_state_history WHERE caso_id = ?", Integer.class, caseId)).isEqualTo(2);
     }

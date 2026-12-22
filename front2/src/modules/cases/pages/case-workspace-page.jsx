@@ -63,19 +63,9 @@ const toSentenceCase = (value) => value
 
 const pluralize = (count, singular, plural) => `${count} ${count === 1 ? singular : plural}`;
 
-const PARTICULAR_OVERRIDE_OPTIONS = {
-  tramite: ['RECHAZADO', 'DESISTIDO'],
-  reparacion: ['RECHAZADO', 'DESISTIDO'],
-};
-
 const DEFAULT_OVERRIDE_OPTIONS = {
-  tramite: ['INGRESADO', 'SIN_PRESENTAR', 'PRESENTADO', 'EN_TRAMITE', 'ACORDADO', 'PASADO_A_PAGOS', 'PAGADO', 'RECHAZADO', 'DESISTIDO'],
-  reparacion: ['EN_TRAMITE', 'FALTAN_REPUESTOS', 'DAR_TURNO', 'CON_TURNO', 'DEBE_REINGRESAR', 'REPARADO', 'NO_DEBE_REPARARSE', 'RECHAZADO', 'DESISTIDO'],
-};
-
-const TODO_RIESGO_OVERRIDE_OPTIONS = {
-  tramite: [],
-  reparacion: ['NO_DEBE_REPARARSE', 'RECHAZADO', 'DESISTIDO'],
+  tramite: ['INGRESADO', 'SIN_PRESENTAR', 'PRESENTADO', 'PRESENTADO_PD', 'EN_TRAMITE', 'ACORDADO', 'PASADO_A_PAGOS', 'PAGADO', 'RECHAZADO', 'DESISTIDO'],
+  reparacion: ['SIN_TURNO', 'EN_TRAMITE', 'FALTAN_REPUESTOS', 'DAR_TURNO', 'CON_TURNO', 'DEBE_REINGRESAR', 'REPARADO', 'NO_DEBE_REPARARSE', 'RECHAZADO', 'DESISTIDO'],
 };
 
 const createCleasFranchiseDistribution = () => ({
@@ -184,6 +174,7 @@ export const CaseWorkspacePage = () => {
   const refreshCaseProjection = async () => {
     await queryClient.invalidateQueries({ queryKey: ['cases'] });
     await queryClient.invalidateQueries({ queryKey: ['panel'] });
+    await queryClient.invalidateQueries({ queryKey: ['cases', caseId, 'workspace'] });
   };
 
   const overrideMutation = useMutation({
@@ -248,15 +239,11 @@ export const CaseWorkspacePage = () => {
   };
   const isCleasAdverseTotal = caseDetail.caseTypeCode === 'CLEAS' && cleasOver === 'damage' && cleasOpinion === 'unfavorable';
   const isCleasClosed = caseDetail.caseTypeCode === 'CLEAS' && Boolean(caseDetail.closedAt);
-  const isInsuranceRepair = ['TODO_RIESGO', 'GRANIZO'].includes(caseDetail.caseTypeCode);
-  const isThirdPartyWorkshop = caseDetail.caseTypeCode === 'RECLAMO_TERCEROS';
-  const canOverrideVisibleState = Boolean(session?.capabilities?.canOverrideVisibleStates) && !isInsuranceRepair && !isThirdPartyWorkshop && !isCleasClosed;
-  const canOverrideRepairState = Boolean(session?.capabilities?.canOverrideVisibleStates) && !isThirdPartyWorkshop && !isCleasClosed;
+  const canOverrideVisibleState = Boolean(session?.capabilities?.canOverrideVisibleStates);
+  const canOverrideRepairState = Boolean(session?.capabilities?.canOverrideVisibleStates);
   const handleCleasOverChange = (value) => setCleasOver(value);
   const handleCleasOpinionChange = (value) => setCleasOpinion(value);
-  const overrideOptions = caseDetail.caseTypeCode === 'PARTICULAR'
-    ? PARTICULAR_OVERRIDE_OPTIONS
-    : isInsuranceRepair ? TODO_RIESGO_OVERRIDE_OPTIONS : DEFAULT_OVERRIDE_OPTIONS;
+  const overrideOptions = DEFAULT_OVERRIDE_OPTIONS;
   const stageTabs = getOperationalTabs(effectiveTabs);
   const completedStages = countCompletedStages(effectiveTabs);
   const navigationHint = getHelpfulBlockingMessage(stageTabs.find((tab) => !tab.allowed && tab.blockingReasons?.length)?.blockingReasons?.[0]);
@@ -472,7 +459,7 @@ export const CaseWorkspacePage = () => {
         </div>
       </Dialog>
 
-      {overrideModal && !isCleasClosed ? (
+      {overrideModal ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={() => setOverrideModal(null)}>
           <div className="w-full max-w-sm rounded-3xl border border-border bg-card p-6 shadow-haze" onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-semibold">Cambiar estado de {overrideModal.domain === 'tramite' ? 'Trámite' : 'Reparación'}</h3>
@@ -482,7 +469,7 @@ export const CaseWorkspacePage = () => {
                 <Label className="text-xs">Nuevo estado</Label>
                 <select className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm" value={overrideModal.currentCode} onChange={(e) => setOverrideModal((m) => ({ ...m, currentCode: e.target.value }))}>
                   {overrideOptions[overrideModal.domain].map((code) => {
-                    const labels = {INGRESADO:'Ingresado',SIN_PRESENTAR:'Sin presentar',PRESENTADO:'Presentado',EN_TRAMITE:'En trámite',ACORDADO:'Acordado',PASADO_A_PAGOS:'Pasado a pagos',PAGADO:'Pagado',RECHAZADO:'Rechazado',DESISTIDO:'Desistido',FALTAN_REPUESTOS:'Faltan repuestos',DAR_TURNO:'Dar turno',CON_TURNO:'Con turno',DEBE_REINGRESAR:'Debe reingresar',REPARADO:'Reparado',NO_DEBE_REPARARSE:'No debe repararse'};
+                    const labels = {INGRESADO:'Ingresado',SIN_PRESENTAR:'Sin presentar',PRESENTADO:'Presentado',PRESENTADO_PD:'Presentado (PD)',EN_TRAMITE:'En trámite',ACORDADO:'Acordado',PASADO_A_PAGOS:'Pasado a pagos',PAGADO:'Pagado',RECHAZADO:'Rechazado',DESISTIDO:'Desistido',SIN_TURNO:'Sin turno',FALTAN_REPUESTOS:'Faltan repuestos',DAR_TURNO:'Dar turno',CON_TURNO:'Con turno',DEBE_REINGRESAR:'Debe reingresar',REPARADO:'Reparado',NO_DEBE_REPARARSE:'No debe repararse'};
                     return <option key={code} value={code}>{labels[code] || code}</option>;
                   })}
                 </select>

@@ -15,6 +15,7 @@ export const CasesPage = () => {
   const queryClient = useQueryClient();
   const { session } = useSession();
   const [appliedBackendFilters, setAppliedBackendFilters] = useState({});
+  const [page, setPage] = useState(0);
   const [lastSuccessfulCasesPayload, setLastSuccessfulCasesPayload] = useState(null);
   const [lastSuccessfulFilterSourcePayload, setLastSuccessfulFilterSourcePayload] = useState(null);
 
@@ -36,14 +37,14 @@ export const CasesPage = () => {
   });
 
   const casesQuery = useQuery({
-    queryKey: ['cases', 'list', appliedBackendFilters],
-    queryFn: () => listCases({ size: 200, ...appliedBackendFilters }),
+    queryKey: ['cases', 'list', page, appliedBackendFilters],
+    queryFn: () => listCases({ page, size: 100, ...appliedBackendFilters }),
     placeholderData: (previousData) => previousData,
   });
 
   const casesOptionsQuery = useQuery({
     queryKey: ['cases', 'list', 'filter-options-source'],
-    queryFn: () => listCases({ size: 200 }),
+    queryFn: () => listCases({ size: 100 }),
     placeholderData: (previousData) => previousData,
   });
 
@@ -87,11 +88,15 @@ export const CasesPage = () => {
 
   const payload = visibleCasesPayload || {};
   const filterSourcePayload = visibleFilterSourcePayload || {};
+  const applyFilters = (filters) => {
+    setPage(0);
+    setAppliedBackendFilters(filters);
+  };
 
   return (
     <CasesPageContent
       items={payload.items ?? []}
-      totalCount={filterSourcePayload.totalElements}
+      totalCount={payload.totalElements ?? 0}
       filterSourceItems={filterSourcePayload.items ?? []}
       caseTypes={catalogsQuery.data?.caseTypes ?? []}
       insuranceCatalogs={insuranceCatalogsQuery.isSuccess ? insuranceCatalogsQuery.data : null}
@@ -100,7 +105,12 @@ export const CasesPage = () => {
       pendingTasksUnavailable={pendingTasksQuery.isError}
       requestErrorMessage={casesQuery.isError ? casesQuery.error?.message || 'No pude actualizar las carpetas.' : ''}
       isRefreshing={casesQuery.isFetching}
-      onApplyFilters={setAppliedBackendFilters}
+      onApplyFilters={applyFilters}
+      page={payload.page ?? page}
+      pageSize={payload.size ?? 100}
+      totalPages={payload.totalPages ?? 0}
+      onPreviousPage={() => setPage((current) => Math.max(current - 1, 0))}
+      onNextPage={() => setPage((current) => Math.min(current + 1, Math.max((payload.totalPages ?? 1) - 1, 0)))}
       onOpenCase={(item) => navigate(`/cases/${item.id}`)}
       canDeleteCases={canDeleteCases}
       onDeleteCase={(item, reason) => deleteMutation.mutate({ caseId: item.id, reason })}
