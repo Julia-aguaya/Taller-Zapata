@@ -120,10 +120,7 @@ export const CasesPageContent = ({
   };
 
   const updateDraftFilter = (key, value) => {
-    setDraftFilters((current) => sanitizeFilters({
-      ...current,
-      [key]: value,
-    }));
+    setDraftFilters((current) => ({ ...current, [key]: value }));
   };
 
   const applyFilters = () => {

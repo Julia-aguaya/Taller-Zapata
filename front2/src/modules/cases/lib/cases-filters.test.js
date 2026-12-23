@@ -105,6 +105,21 @@ describe('cases-filters', () => {
     });
   });
 
+  it('conserva espacios internos y encuentra compañía y ambos siniestros', () => {
+    const thirdPartyCase = {
+      ...items[0],
+      companyId: 9,
+      companyName: 'La Segunda Seguros',
+      clientClaimNumber: 'CLI 123',
+      thirdPartyClaimNumber: 'TER 456',
+    };
+
+    expect(buildBackendCaseFilters({ q: 'La Segunda' })).toEqual({ q: 'La Segunda' });
+    expect(applyLocalCaseFilters([thirdPartyCase], { q: 'TER 456' })).toEqual([thirdPartyCase]);
+    expect(applyLocalCaseFilters([thirdPartyCase], { q: 'CLI 123' })).toEqual([thirdPartyCase]);
+    expect(applyLocalCaseFilters([thirdPartyCase], { companyId: '9' })).toEqual([thirdPartyCase]);
+  });
+
   it('detecta rangos de fechas invalidos', () => {
     expect(validateCaseFilters({ openedFrom: '2026-04-10', openedTo: '2026-04-01' }))
       .toContain('rango de alta es invalido');

@@ -18,6 +18,7 @@ export const EMPTY_CASE_FILTERS = {
   paymentStateCode: EMPTY_FILTER_VALUE,
   hasPendingTasks: EMPTY_FILTER_VALUE,
   pendingTaskAssignedUserId: EMPTY_FILTER_VALUE,
+  companyId: EMPTY_FILTER_VALUE,
 };
 
 export const MAIN_FILTER_KEYS = [
@@ -59,6 +60,7 @@ export const FILTER_LABELS = {
   paymentStateCode: 'Estado de pago',
   hasPendingTasks: 'Tareas pendientes',
   pendingTaskAssignedUserId: 'Responsable',
+  companyId: 'Compañía',
 };
 
 const FOLDER_STATUS_KEYS = ['ABIERTA', 'CERRADA', 'ARCHIVADA'];
@@ -77,6 +79,9 @@ function buildSearchHaystack(item) {
     item?.principalCustomerName,
     item?.principalVehiclePlate,
     item?.orderNumber,
+    item?.companyName,
+    item?.clientClaimNumber,
+    item?.thirdPartyClaimNumber,
   ].filter(Boolean).join(' '));
 }
 
@@ -267,6 +272,7 @@ export function buildCaseFilterOptions({ items = [], caseTypes = [], insuranceCa
       resolvePendingTaskAssigneeOption,
       (_, fallback) => fallback,
     ),
+    companies: getUniqueOptions(items, (item) => ({ value: item?.companyId, label: item?.companyName }), (_, fallback) => fallback),
   };
 }
 
@@ -351,6 +357,7 @@ export function buildBackendCaseFilters(filters = {}) {
     'visibleTramiteState',
     'visibleRepairState',
     'paymentStateCode',
+    'companyId',
   ].forEach((field) => {
     if (next[field]) {
       payload[field] = next[field];
@@ -360,6 +367,7 @@ export function buildBackendCaseFilters(filters = {}) {
   if (/^\d+$/.test(next.branchId)) {
     payload.branchId = Number.parseInt(next.branchId, 10);
   }
+  if (/^\d+$/.test(next.companyId)) payload.companyId = Number.parseInt(next.companyId, 10);
 
   const hasPendingTasks = normalizeBooleanFilter(next.hasPendingTasks);
   if (typeof hasPendingTasks === 'boolean') {
@@ -402,6 +410,7 @@ export function applyLocalCaseFilters(items = [], filters = {}, options = {}) {
     if (next.caseTypeCode && normalizeText(item?.caseTypeCode) !== normalizeText(next.caseTypeCode)) {
       return false;
     }
+    if (next.companyId && String(item?.companyId || '') !== next.companyId) return false;
 
     if (!matchesVisibleState(item?.visibleTramiteState, next.visibleTramiteState)) {
       return false;
@@ -452,6 +461,7 @@ export function buildFilterMaps(options) {
       false: 'Solo sin tareas pendientes',
     },
     pendingTaskAssignedUserId: buildOptionMap(options.pendingTaskAssignees),
+    companyId: buildOptionMap(options.companies),
   };
 }
 

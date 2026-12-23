@@ -15,6 +15,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -84,6 +85,30 @@ class ParticularVisibleStateIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.visibleTramiteState.code").value("INGRESADO"))
                 .andExpect(jsonPath("$.visibleRepairState.code").value("CON_TURNO"));
+    }
+
+    @Test
+    void persistsIndependentManualStatesAndExposesThemInTheListingForEveryCaseType() throws Exception {
+        for (String typeCode : List.of("PARTICULAR", "TODO_RIESGO", "GRANIZO", "CLEAS", "RECLAMO_TERCEROS", "RECLAMO_TERCEROS_ABOGADO", "RECUPERO_FRANQUICIA")) {
+            long caseId = createCase(typeCode);
+            mockMvc.perform(put("/api/v1/cases/{caseId}/visible-states", caseId).header("X-User-Id", "1")
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"domain\":\"tramite\",\"stateCode\":\"ACORDADO\",\"reason\":\"Seguimiento manual\"}"))
+                    .andExpect(status().isOk());
+            mockMvc.perform(put("/api/v1/cases/{caseId}/visible-states", caseId).header("X-User-Id", "1")
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"domain\":\"reparacion\",\"stateCode\":\"CON_TURNO\",\"reason\":\"Seguimiento manual\"}"))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(get("/api/v1/cases/{caseId}", caseId).header("X-User-Id", "1"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.visibleTramiteState.code").value("ACORDADO"))
+                    .andExpect(jsonPath("$.visibleRepairState.code").value("CON_TURNO"));
+            assertThat(jdbcTemplate.queryForObject("SELECT estado_visible_tramite_override_codigo FROM casos WHERE id = ?", String.class, caseId)).isEqualTo("ACORDADO");
+            assertThat(jdbcTemplate.queryForObject("SELECT estado_visible_reparacion_override_codigo FROM casos WHERE id = ?", String.class, caseId)).isEqualTo("CON_TURNO");
+        }
+
+        mockMvc.perform(get("/api/v1/cases?visibleTramiteState=ACORDADO&visibleRepairState=CON_TURNO").header("X-User-Id", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(7));
     }
 
     @Test
@@ -437,9 +462,11 @@ class ParticularVisibleStateIntegrationTest {
     private long createCase(String typeCode) throws Exception {
         Long typeId = jdbcTemplate.queryForObject("SELECT id FROM tipos_tramite WHERE codigo = ?", Long.class, typeCode);
         String incidentDate = ("TODO_RIESGO".equals(typeCode) || "GRANIZO".equals(typeCode)) ? ",\"incidentDate\":\"2026-01-01\"" : "";
-        MvcResult result = mockMvc.perform(post("/api/v1/cases").header("X-User-Id", "1")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"caseTypeId\":" + typeId + ",\"organizationId\":1,\"branchId\":1,\"principalVehicleId\":10,\"principalCustomerPersonId\":10,\"referenced\":false" + incidentDate + ",\"customerRoleCode\":\"CLIENTE\",\"principalVehicleRoleCode\":\"PRINCIPAL\"}"))
+        MockHttpServletRequestBuilder request = post("/api/v1/cases").header("X-User-Id", "1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"caseTypeId\":" + typeId + ",\"organizationId\":1,\"branchId\":1,\"principalVehicleId\":10,\"principalCustomerPersonId\":10,\"referenced\":false" + incidentDate + ",\"customerRoleCode\":\"CLIENTE\",\"principalVehicleRoleCode\":\"PRINCIPAL\"}");
+        if ("CLEAS".equals(typeCode)) request.header("Idempotency-Key", "visible-states-" + System.nanoTime());
+        MvcResult result = mockMvc.perform(request)
                 .andExpect(status().isOk()).andReturn();
         JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
         return body.get("id").asLong();

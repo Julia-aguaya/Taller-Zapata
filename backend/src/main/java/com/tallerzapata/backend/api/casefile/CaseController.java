@@ -76,6 +76,7 @@ public class CaseController {
             @RequestParam(name = "paymentStateCode", required = false) String paymentStateCode,
             @RequestParam(name = "hasPendingTasks", required = false) Boolean hasPendingTasks,
             @RequestParam(name = "pendingTaskAssignedUserId", required = false) Long pendingTaskAssignedUserId,
+            @RequestParam(name = "companyId", required = false) Long companyId,
             @RequestParam(name = "q", required = false) String q
     ) {
         return caseService.list(
@@ -97,6 +98,7 @@ public class CaseController {
                         paymentStateCode,
                         hasPendingTasks,
                         pendingTaskAssignedUserId,
+                        companyId,
                         q
                 )
         );

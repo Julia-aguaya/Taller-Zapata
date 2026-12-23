@@ -39,6 +39,7 @@ public record BudgetResponse(
         LocalDate quotedPartsDate,
         String quotedPartsSupplier,
         Long providerId,
-        List<BudgetAccessoryWorkResponse> accessoryWorks
+        List<BudgetAccessoryWorkResponse> accessoryWorks,
+        ParticularBudgetDecisionResponse particularDecision
 ) {
 }

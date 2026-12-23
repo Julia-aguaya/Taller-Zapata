@@ -1,5 +1,6 @@
 package com.tallerzapata.backend.api.casefile;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tallerzapata.backend.testsupport.TestDatabaseCleaner;
 import org.junit.jupiter.api.BeforeEach;
@@ -52,6 +53,22 @@ class CleasEffectiveStateIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"domain\":\"tramite\",\"stateCode\":null,\"reason\":\"Reabrir calculo\"}"))
                 .andExpect(status().isOk());
         assertThat(jdbcTemplate.queryForObject("SELECT estado_visible_tramite_override_codigo FROM casos WHERE id = ?", String.class, caseId)).isNull();
+    }
+
+    @Test
+    void keepsAnEmptyCleasFolderPendingUntilDocumentationIsMarkedComplete() throws Exception {
+        long caseId = createCase();
+        mockMvc.perform(put("/api/v1/cases/{caseId}/cleas/definition", caseId).header("X-User-Id", "1")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"scopeCode\":\"FRANQUICIA\",\"opinionCode\":\"A_FAVOR\"}"))
+                .andExpect(status().isOk());
+
+        assertThat(gestionTramiteCompleted(caseId)).isFalse();
+
+        mockMvc.perform(post("/api/v1/cases/{caseId}/workflow/transitions", caseId).header("X-User-Id", "1")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"domain\":\"documentacion\",\"actionCode\":\"documentacion.completar\",\"reason\":\"Documentación revisada\",\"automatic\":false}"))
+                .andExpect(status().isOk());
+
+        assertThat(gestionTramiteCompleted(caseId)).isTrue();
     }
 
     @Test
@@ -125,6 +142,16 @@ class CleasEffectiveStateIntegrationTest {
                         .content("{\"caseTypeId\":" + typeId + ",\"organizationId\":1,\"branchId\":1,\"principalVehicleId\":10,\"principalCustomerPersonId\":10,\"referenced\":false,\"customerRoleCode\":\"CLIENTE\",\"principalVehicleRoleCode\":\"PRINCIPAL\"}"))
                 .andExpect(status().isOk()).andReturn();
         return objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asLong();
+    }
+
+    private boolean gestionTramiteCompleted(long caseId) throws Exception {
+        MvcResult result = mockMvc.perform(get("/api/v1/cases/{caseId}/workspace", caseId).header("X-User-Id", "1"))
+                .andExpect(status().isOk()).andReturn();
+        JsonNode tabs = objectMapper.readTree(result.getResponse().getContentAsString()).path("readiness").path("tabs");
+        for (JsonNode tab : tabs) {
+            if ("GESTION_TRAMITE".equals(tab.path("tabCode").asText())) return tab.path("completed").asBoolean();
+        }
+        throw new AssertionError("Falta la pestaña GESTION_TRAMITE");
     }
 
     private long createEligibleCase() throws Exception {

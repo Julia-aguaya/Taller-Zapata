@@ -29,7 +29,8 @@ export const listCases = (params = {}) => {
   stringFilters.forEach((key) => {
     if (params[key]) searchParams.set(key, params[key]);
   });
-  if (params.branchId) searchParams.set('branchId', params.branchId);
+  if (params.branchId != null) searchParams.set('branchId', params.branchId);
+  if (params.companyId != null) searchParams.set('companyId', params.companyId);
   if (typeof params.hasPendingTasks === 'boolean') searchParams.set('hasPendingTasks', String(params.hasPendingTasks));
   if (params.pendingTaskAssignedUserId != null) searchParams.set('pendingTaskAssignedUserId', String(params.pendingTaskAssignedUserId));
   const qs = searchParams.toString();

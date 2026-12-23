@@ -10,6 +10,7 @@ const mockCreateBudgetActionType = vi.fn(() => {
 });
 const mockCreateCaseBudgetItem = vi.fn().mockResolvedValue({});
 const mockGenerateCaseBudget = vi.fn().mockResolvedValue({ comparisonSnapshot: { importedPieceCount: 1 } });
+const mockDecideParticularBudget = vi.fn().mockResolvedValue({});
 const mockSyncPartsFromBudget = vi.fn().mockResolvedValue([]);
 const mockSyncWorkshopReplacementParts = vi.fn().mockResolvedValue({ incorporated: 1, updated: 0, alreadyExisted: 0, unchanged: 0 });
 const mockInvalidateQueries = vi.fn().mockResolvedValue({});
@@ -54,6 +55,7 @@ vi.mock('@/modules/cases/api/budget-api', () => ({
   updateCaseBudgetItem: vi.fn(),
   closeCaseBudget: vi.fn(),
   generateCaseBudget: (...args) => mockGenerateCaseBudget(...args),
+  decideParticularBudget: (...args) => mockDecideParticularBudget(...args),
 }));
 vi.mock('@/modules/cases/api/budget-catalogs-api', () => ({ getBudgetCatalogs: vi.fn(), createBudgetActionType: (...args) => mockCreateBudgetActionType(...args) }));
 vi.mock('@/modules/cases/api/parts-api', () => ({ syncPartsFromBudget: (...args) => mockSyncPartsFromBudget(...args), syncWorkshopReplacementParts: (...args) => mockSyncWorkshopReplacementParts(...args) }));
@@ -87,6 +89,7 @@ afterEach(() => {
   });
   mockGenerateCaseBudget.mockReset();
   mockGenerateCaseBudget.mockResolvedValue({ comparisonSnapshot: { importedPieceCount: 1 } });
+  mockDecideParticularBudget.mockClear();
   toast.success.mockClear();
   toast.error.mockClear();
   toast.message.mockClear();
@@ -95,6 +98,17 @@ afterEach(() => {
 });
 
 describe('BudgetEditorPanel comparison tabs', () => {
+  it('creates one pending obligation when a closed Particular budget is partially accepted', async () => {
+    render(<BudgetEditorPanel caseId="42" budget={{ ...validBudget, reportStatusCode: 'CERRADO', currentVersion: 3, totalQuoted: 100000 }} caseDetail={particularCaseDetail} workshopInfo={{}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Aceptar y pasar a Pagos' }));
+    fireEvent.change(screen.getByLabelText('Alcance'), { target: { value: 'PARCIAL' } });
+    fireEvent.change(screen.getByLabelText('Importe acordado'), { target: { value: '75000' } });
+    fireEvent.change(screen.getByLabelText(/Observación de la aceptación parcial/), { target: { value: 'Cliente completa el saldo luego.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar y pasar a Pagos' }));
+
+    await waitFor(() => expect(mockDecideParticularBudget).toHaveBeenCalledWith('42', expect.objectContaining({ expectedBudgetVersion: 3, decisionCode: 'ACEPTADO', acceptanceTypeCode: 'PARCIAL', agreedAmount: 75000, observation: 'Cliente completa el saldo luego.' }), expect.stringMatching(UUID_V4)));
+  });
+
   it('requires an explicit action and damage level, then preserves the selected values after reopening', async () => {
     const view = render(<BudgetEditorPanel caseId="42" caseDetail={particularCaseDetail} workshopInfo={{}} />);
     const action = screen.getByRole('combobox', { name: /Acción para/ });

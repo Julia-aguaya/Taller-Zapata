@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FILE_UPLOAD_CHUNK_SIZE, RESUMABLE_UPLOAD_STORAGE_KEY, uploadFileResumably } from './resumable-file-upload-api';
+import { FILE_UPLOAD_CHUNK_SIZE, MAX_RESUMABLE_UPLOAD_SIZE, RESUMABLE_UPLOAD_STORAGE_KEY, uploadFileResumably } from './resumable-file-upload-api';
 
 const requestJson = vi.fn();
 vi.mock('@/shared/api/http-client', () => ({ requestJson: (...args) => requestJson(...args) }));
@@ -9,6 +9,15 @@ describe('uploadFileResumably', () => {
     localStorage.clear();
     vi.unstubAllGlobals();
     requestJson.mockReset();
+  });
+
+  it('rejects files over the effective 512 MB resumable-upload limit before making a request', async () => {
+    await expect(uploadFileResumably({
+      file: { name: 'demasiado-grande.pdf', type: 'application/pdf', size: MAX_RESUMABLE_UPLOAD_SIZE + 1 },
+      metadata: { categoryId: 4, originCode: 'TALLER' },
+    })).rejects.toThrow('supera el límite de 512 MB');
+
+    expect(requestJson).not.toHaveBeenCalled();
   });
 
   it('uploads when Web Crypto is unavailable', async () => {

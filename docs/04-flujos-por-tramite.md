@@ -14,6 +14,7 @@ Reglas clave:
 - `Presupuesto` debe completarse antes de entrar a `Gestion Reparacion`
 - `Pagos` puede abrirse aunque este en rojo
 - cierre cuando hay egreso definitivo y pago total
+- `Resumen` incluye Documentación del trámite; el operador puede marcarla como `Completa` o `Incompleta` y el estado se conserva al reabrir la carpeta.
 
 ## 2. Todo Riesgo
 
@@ -49,6 +50,7 @@ Reglas clave:
 - con dictamen pendiente o en contra pueden bloquearse avances
 - en algunos escenarios el caso se cierra sin reparacion
 - formulas de pago y facturacion dependen de franquicia y compensacion
+- una carpeta CLEAS sin documentación en estado `COMPLETA` no se considera completa en Gestión del Trámite, aun cuando los demás datos estén cargados.
 
 ## 5. Reclamo de Tercero - Taller
 

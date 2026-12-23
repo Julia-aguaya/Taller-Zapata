@@ -51,6 +51,7 @@ import java.util.UUID;
 @Service
 public class BudgetService {
     private final BudgetRepository budgetRepository;
+    private final ParticularBudgetDecisionRepository particularBudgetDecisionRepository;
     private final BudgetItemRepository budgetItemRepository;
     private final BudgetAccessoryWorkRepository budgetAccessoryWorkRepository;
     private final CasePartRepository casePartRepository;
@@ -86,9 +87,10 @@ public class BudgetService {
     private final InsuranceService insuranceService;
     private final FranchiseRecoveryRepairGate franchiseRecoveryRepairGate;
 
-    public BudgetService(BudgetRepository budgetRepository, BudgetItemRepository budgetItemRepository, BudgetAccessoryWorkRepository budgetAccessoryWorkRepository, CasePartRepository casePartRepository, CaseRepository caseRepository, BudgetReportStatusRepository budgetReportStatusRepository, BudgetTaskRepository budgetTaskRepository, DamageLevelRepository damageLevelRepository, PartDecisionRepository partDecisionRepository, BudgetActionRepository budgetActionRepository, PartStatusRepository partStatusRepository, PartPurchaserRepository partPurchaserRepository, PartPaymentStatusRepository partPaymentStatusRepository, InsurancePartsAuthorizationRepository insurancePartsAuthorizationRepository, PersonRepository personRepository, CurrentUserService currentUserService, CaseAccessControlService accessControlService, CaseAuditService caseAuditService,             BudgetPdfService budgetPdfService, ParticularCaseClosureService particularCaseClosureService,
+    public BudgetService(BudgetRepository budgetRepository, ParticularBudgetDecisionRepository particularBudgetDecisionRepository, BudgetItemRepository budgetItemRepository, BudgetAccessoryWorkRepository budgetAccessoryWorkRepository, CasePartRepository casePartRepository, CaseRepository caseRepository, BudgetReportStatusRepository budgetReportStatusRepository, BudgetTaskRepository budgetTaskRepository, DamageLevelRepository damageLevelRepository, PartDecisionRepository partDecisionRepository, BudgetActionRepository budgetActionRepository, PartStatusRepository partStatusRepository, PartPurchaserRepository partPurchaserRepository, PartPaymentStatusRepository partPaymentStatusRepository, InsurancePartsAuthorizationRepository insurancePartsAuthorizationRepository, PersonRepository personRepository, CurrentUserService currentUserService, CaseAccessControlService accessControlService, CaseAuditService caseAuditService,             BudgetPdfService budgetPdfService, ParticularCaseClosureService particularCaseClosureService,
             OrganizationRepository organizationRepository, BranchRepository branchRepository, ParticularEffectiveStateRecalculator particularEffectiveStateRecalculator, TodoRiesgoEffectiveStateRecalculator todoRiesgoEffectiveStateRecalculator, CleasEffectiveStateRecalculator cleasEffectiveStateRecalculator, ProviderRepository providerRepository, BudgetComparisonService budgetComparisonService, CanonicalPartReconciliationService canonicalPartReconciliationService, CasePartReconciliationWarningRepository warningRepository, CleasDownstreamGate cleasDownstreamGate, VehicleRepository vehicleRepository, CaseTypeRepository caseTypeRepository, InsuranceService insuranceService, FranchiseRecoveryRepairGate franchiseRecoveryRepairGate) {
         this.budgetRepository = budgetRepository;
+        this.particularBudgetDecisionRepository = particularBudgetDecisionRepository;
         this.budgetItemRepository = budgetItemRepository;
         this.budgetAccessoryWorkRepository = budgetAccessoryWorkRepository;
         this.casePartRepository = casePartRepository;
@@ -302,6 +304,61 @@ public class BudgetService {
         cleasEffectiveStateRecalculator.recalculate(caseId);
         List<BudgetItemResponse> items = budgetItemRepository.findByBudgetIdOrderByVisualOrderAsc(entity.getId()).stream().map(this::toBudgetItemResponse).toList();
         return toBudgetResponse(entity, items);
+    }
+
+    @Transactional
+    public ParticularBudgetDecisionResponse decideParticularBudget(Long caseId, ParticularBudgetDecisionRequest request, String idempotencyKey, HttpServletRequest httpRequest) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()) throw new ConflictException("Idempotency-Key es obligatorio");
+        AuthenticatedUser currentUser = currentUserService.requireCurrentUser();
+        CaseEntity caseEntity = requireCaseForUpdate(caseId);
+        accessControlService.requireCaseAccess(currentUser, caseEntity, "presupuesto.crear");
+        if (!"PARTICULAR".equals(caseTypeRepository.findById(caseEntity.getCaseTypeId()).map(type -> normalizeCode(type.getCode())).orElse(null))) throw new ConflictException("La aceptación de presupuesto solo aplica a casos PARTICULAR");
+        String key = idempotencyKey.trim();
+        var retry = particularBudgetDecisionRepository.findByCaseIdAndIdempotencyKey(caseId, key);
+        if (retry.isPresent()) return toParticularDecisionResponse(retry.get());
+
+        BudgetEntity budget = budgetRepository.findByCaseId(caseId).orElseThrow(() -> new ResourceNotFoundException("No existe presupuesto para el caso " + caseId));
+        if (!"CERRADO".equals(budget.getReportStatusCode())) throw new ConflictException("El presupuesto debe estar CERRADO antes de aceptar o rechazarlo");
+        if (!budget.getCurrentVersion().equals(request.expectedBudgetVersion())) throw new ConflictException("La versión del presupuesto cambió. Recargá antes de decidir.");
+        var existing = particularBudgetDecisionRepository.findByBudgetIdAndBudgetVersion(budget.getId(), budget.getCurrentVersion());
+        if (existing.isPresent()) return toParticularDecisionResponse(existing.get());
+
+        String decisionCode = normalizeCode(request.decisionCode());
+        if (!Set.of("ACEPTADO", "RECHAZADO").contains(decisionCode)) throw new ConflictException("decisionCode debe ser ACEPTADO o RECHAZADO");
+        ParticularBudgetDecisionEntity decision = new ParticularBudgetDecisionEntity();
+        decision.setBudgetId(budget.getId());
+        decision.setCaseId(caseId);
+        decision.setBudgetVersion(budget.getCurrentVersion());
+        decision.setDecisionCode(decisionCode);
+        decision.setObservation(blankToNull(request.observation()));
+        decision.setDecidedAt(LocalDateTime.now());
+        decision.setDecidedBy(currentUser.id());
+        decision.setIdempotencyKey(key);
+        if ("ACEPTADO".equals(decisionCode)) {
+            String acceptanceType = normalizeCode(request.acceptanceTypeCode());
+            if (!Set.of("TOTAL", "PARCIAL").contains(acceptanceType)) throw new ConflictException("acceptanceTypeCode debe ser TOTAL o PARCIAL para aceptar");
+            if (request.includesVat() == null) throw new ConflictException("includesVat es obligatorio para aceptar");
+            BigDecimal agreedAmount = scale(request.agreedAmount());
+            BigDecimal quotedTotal = scale(budget.getTotalQuoted());
+            if (agreedAmount == null || agreedAmount.signum() <= 0 || agreedAmount.compareTo(quotedTotal) > 0) throw new ConflictException("El importe acordado debe ser mayor a cero y no superar el total cotizado");
+            if (("TOTAL".equals(acceptanceType) && agreedAmount.compareTo(quotedTotal) != 0) || ("PARCIAL".equals(acceptanceType) && agreedAmount.compareTo(quotedTotal) >= 0)) throw new ConflictException("El tipo de aceptación no coincide con el importe acordado");
+            if ("PARCIAL".equals(acceptanceType) && decision.getObservation() == null) throw new ConflictException("La observación es obligatoria para una aceptación parcial");
+            decision.setAcceptanceTypeCode(acceptanceType);
+            decision.setIncludesVat(request.includesVat());
+            decision.setAgreedAmount(agreedAmount);
+            decision.setCollectionStatusCode("PENDIENTE");
+        } else if (decision.getObservation() == null) {
+            throw new ConflictException("La observación es obligatoria para rechazar el presupuesto");
+        }
+        decision = particularBudgetDecisionRepository.saveAndFlush(decision);
+        Map<String, Object> decisionAudit = new HashMap<>();
+        decisionAudit.put("decisionCode", decision.getDecisionCode());
+        decisionAudit.put("agreedAmount", decision.getAgreedAmount());
+        decisionAudit.put("budgetVersion", decision.getBudgetVersion());
+        caseAuditService.register(currentUser.id(), caseId, "presupuesto_particular_decisiones", decision.getId(), "decidir_presupuesto_particular", null,
+                caseAuditService.toJson(decisionAudit), caseAuditService.toJson(Map.of("domain", "presupuestos")), httpRequest);
+        particularEffectiveStateRecalculator.recalculate(caseId);
+        return toParticularDecisionResponse(decision);
     }
 
     @Transactional
@@ -673,7 +730,12 @@ public class BudgetService {
 
     private BudgetResponse toBudgetResponse(BudgetEntity e, List<BudgetItemResponse> items) {
         List<BudgetAccessoryWorkResponse> accessoryWorks = budgetAccessoryWorkRepository.findByBudgetIdOrderByIdAsc(e.getId()).stream().map(work -> new BudgetAccessoryWorkResponse(work.getId(), work.getAffectedPiece(), work.getActionCode(), work.getDamageLevelCode(), work.getReplacementAmount(), work.getActive())).toList();
-        return new BudgetResponse(e.getId(), e.getCaseId(), e.getOrganizationId(), e.getBranchId(), e.getBudgetDate(), e.getReportStatusCode(), e.getLaborWithoutVat(), e.getVatRate(), e.getLaborVat(), e.getLaborWithVat(), e.getPartsTotal(), e.getTotalQuoted(), e.getEstimatedDays(), e.getMinimumCloseAmount(), e.getObservations(), e.getCurrentVersion(), items, e.getAuthorizedByName(), e.getInterestedName(), e.getBenchStraighteningApplies(), e.getBenchStraighteningDetail(), e.getAlignmentApplies(), e.getAlignmentDetail(), e.getBalancingApplies(), e.getBalancingDetail(), e.getGlassReplacementApplies(), e.getGlassReplacementDetail(), e.getElectricalWorkApplies(), e.getElectricalDetail(), e.getMechanicalWorkApplies(), e.getMechanicalWorkCode(), e.getQuotedPartsDate(), e.getQuotedPartsSupplier(), e.getProviderId(), accessoryWorks);
+        ParticularBudgetDecisionResponse decision = particularBudgetDecisionRepository.findByBudgetIdAndBudgetVersion(e.getId(), e.getCurrentVersion()).map(this::toParticularDecisionResponse).orElse(null);
+        return new BudgetResponse(e.getId(), e.getCaseId(), e.getOrganizationId(), e.getBranchId(), e.getBudgetDate(), e.getReportStatusCode(), e.getLaborWithoutVat(), e.getVatRate(), e.getLaborVat(), e.getLaborWithVat(), e.getPartsTotal(), e.getTotalQuoted(), e.getEstimatedDays(), e.getMinimumCloseAmount(), e.getObservations(), e.getCurrentVersion(), items, e.getAuthorizedByName(), e.getInterestedName(), e.getBenchStraighteningApplies(), e.getBenchStraighteningDetail(), e.getAlignmentApplies(), e.getAlignmentDetail(), e.getBalancingApplies(), e.getBalancingDetail(), e.getGlassReplacementApplies(), e.getGlassReplacementDetail(), e.getElectricalWorkApplies(), e.getElectricalDetail(), e.getMechanicalWorkApplies(), e.getMechanicalWorkCode(), e.getQuotedPartsDate(), e.getQuotedPartsSupplier(), e.getProviderId(), accessoryWorks, decision);
+    }
+
+    private ParticularBudgetDecisionResponse toParticularDecisionResponse(ParticularBudgetDecisionEntity decision) {
+        return new ParticularBudgetDecisionResponse(decision.getId(), decision.getBudgetVersion(), decision.getDecisionCode(), decision.getAcceptanceTypeCode(), decision.getIncludesVat(), decision.getAgreedAmount(), decision.getCollectionStatusCode(), decision.getObservation(), decision.getDecidedAt(), decision.getDecidedBy());
     }
 
     private String resolveInterestedName(CaseEntity caseEntity) {

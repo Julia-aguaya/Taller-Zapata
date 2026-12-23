@@ -7,6 +7,7 @@ public record CaseThirdPartyResponse(
         Long caseId,
         Long thirdPartyCompanyId,
         String claimReference,
+        String thirdPartyClaimNumber,
         String documentationStatusCode,
         Boolean documentationAccepted,
         String partsProvisionModeCode,

@@ -513,6 +513,7 @@ public class InsuranceService {
         entity.setCaseId(caseId);
         entity.setThirdPartyCompanyId(request.thirdPartyCompanyId());
         entity.setClaimReference(blankToNull(request.claimReference()));
+        if (request.thirdPartyClaimNumber() != null) entity.setThirdPartyClaimNumber(blankToNull(request.thirdPartyClaimNumber()));
         if (insuranceRepairCasePolicy.isThirdPartyWorkshopClaim(caseTypeCode(caseEntity))) {
             // Los campos legados se conservan por compatibilidad de persistencia, pero la
             // documentación de Taller sólo se gobierna desde el workflow del caso.
@@ -571,6 +572,7 @@ public class InsuranceService {
         entity.setCaseId(caseId);
         entity.setThirdPartyCompanyId(request.thirdPartyCompanyId());
         entity.setClaimReference(blankToNull(request.claimReference()));
+        if (request.thirdPartyClaimNumber() != null) entity.setThirdPartyClaimNumber(blankToNull(request.thirdPartyClaimNumber()));
         entity.setThirdPartyVehicleId(request.thirdPartyVehicleId());
         entity.setDriverCasePersonId(driverCasePersonId);
         applyWorkshopContact(entity, processor, true);
@@ -1308,11 +1310,11 @@ public class InsuranceService {
         String documentationStatusCode = workshopClaim
                 ? (documentationAccepted ? "ACEPTADA" : "PENDIENTE")
                 : e.getDocumentationStatusCode();
-        return new CaseThirdPartyResponse(e.getId(), e.getCaseId(), e.getThirdPartyCompanyId(), e.getClaimReference(), documentationStatusCode, documentationAccepted, e.getPartsProvisionModeCode(), e.getMinimumLaborAmount(), e.getMinimumPartsAmount(), e.getBestQuotationSubtotal(), e.getFinalPartsTotal(), e.getAmountToBillCompany(), e.getFinalAmountForWorkshop());
+        return new CaseThirdPartyResponse(e.getId(), e.getCaseId(), e.getThirdPartyCompanyId(), e.getClaimReference(), e.getThirdPartyClaimNumber(), documentationStatusCode, documentationAccepted, e.getPartsProvisionModeCode(), e.getMinimumLaborAmount(), e.getMinimumPartsAmount(), e.getBestQuotationSubtotal(), e.getFinalPartsTotal(), e.getAmountToBillCompany(), e.getFinalAmountForWorkshop());
     }
     private CaseThirdPartyWorkshopResponse toCaseThirdPartyWorkshopResponse(CaseThirdPartyEntity e) {
         Long driverPersonId = resolvePersonIdFromCasePerson(e.getDriverCasePersonId());
-        return new CaseThirdPartyWorkshopResponse(e.getCaseId(), e.getThirdPartyCompanyId(), e.getClaimReference(), e.getThirdPartyVehicleId(), e.getDriverCasePersonId(), driverPersonId,
+        return new CaseThirdPartyWorkshopResponse(e.getCaseId(), e.getThirdPartyCompanyId(), e.getClaimReference(), e.getThirdPartyClaimNumber(), e.getThirdPartyVehicleId(), e.getDriverCasePersonId(), driverPersonId,
                 toWorkshopContactResponse(e.getProcessorCasePersonId(), e.getProcessorNameSnapshot(), e.getProcessorEmailSnapshot(), e.getProcessorPhoneSnapshot()),
                 toWorkshopContactResponse(e.getInspectorCasePersonId(), e.getInspectorNameSnapshot(), e.getInspectorEmailSnapshot(), e.getInspectorPhoneSnapshot()));
     }

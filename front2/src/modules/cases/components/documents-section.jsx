@@ -12,8 +12,10 @@ import { Input } from '@/shared/ui/input';
 import { Dialog } from '@/shared/ui/dialog';
 import { useBatchFileUpload } from '@/shared/hooks/use-batch-file-upload';
 import { BatchFileUploadStatus } from '@/shared/ui/batch-file-upload-status';
+import { DocumentPreviewDialog } from '@/modules/cases/components/document-preview-dialog';
 
-const VISIBLE_DOCUMENT_CATEGORY_CODES = new Set(['PERSONAL', 'SEGURO', 'VEHICULO', 'OTRO']);
+const VISIBLE_DOCUMENT_CATEGORY_CODES = new Set(['PERSONAL', 'SEGURO', 'VEHICULO', 'OTRO', 'DOCUMENTACION_CLIENTE', 'DOCUMENTACION_TERCEROS']);
+const MAX_RESUMABLE_UPLOAD_SIZE = 512 * 1024 * 1024;
 import { Textarea } from '@/shared/ui/textarea';
 import { createCleasOrder } from '@/modules/cases/api/cleas-api';
 
@@ -31,7 +33,7 @@ const requireRelationId = (relationId) => {
   return normalizedId;
 };
 
-export const DocumentsSection = ({ caseId, cleasOrderPicker = false, moduleCode = null, originCode = 'SEED_LOCAL', includeHistorical = false, showCompleteAction = true, title = 'Documentación', categoryCodes = VISIBLE_DOCUMENT_CATEGORY_CODES, collapsible = false, showAllCategories = false, editableMetadata = false }) => {
+export const DocumentsSection = ({ caseId, cleasOrderPicker = false, moduleCode = null, originCode = 'SEED_LOCAL', includeHistorical = false, showCompleteAction = true, title = 'Documentación', categoryCodes = VISIBLE_DOCUMENT_CATEGORY_CODES, collapsible = false, showAllCategories = false, editableMetadata = false, fileGroup = 'all' }) => {
   const queryClient = useQueryClient();
   const { session } = useSession();
   const canUploadDocuments = (session?.authorities?.includes('documento.subir') ?? false)
@@ -53,6 +55,7 @@ export const DocumentsSection = ({ caseId, cleasOrderPicker = false, moduleCode 
   const [editObservations, setEditObservations] = useState('');
   const [documentationFeedback, setDocumentationFeedback] = useState('');
   const [expanded, setExpanded] = useState(!collapsible);
+  const [previewDocument, setPreviewDocument] = useState(null);
   const invalidateDocumentViews = () => queryClient.invalidateQueries({ queryKey: ['cases', String(caseId), 'documents'] });
   const invalidateCaseViews = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: ['cases'] }),
@@ -77,10 +80,12 @@ export const DocumentsSection = ({ caseId, cleasOrderPicker = false, moduleCode 
     queryFn: () => requestJson(`/cases/${caseId}`),
   });
 
-  const documents = (docsQuery.data ?? []).filter((document) => {
+  const allDocuments = (docsQuery.data ?? []).filter((document) => {
     if (!moduleCode) return true;
     return document.moduleCode === moduleCode || (includeHistorical && document.moduleCode === 'OPERACION');
   });
+  const documents = allDocuments.filter((document) => fileGroup === 'all'
+    || (fileGroup === 'photos' ? String(document.mimeType || '').startsWith('image/') : !String(document.mimeType || '').startsWith('image/')));
   const categories = categoriesQuery.data?.categories ?? [];
   const visibleCategories = showAllCategories ? categories : categories.filter((category) => categoryCodes.has(category.code));
   const selectedCategory = categories.find((category) => String(category.id) === uploadCategory);
@@ -157,11 +162,7 @@ export const DocumentsSection = ({ caseId, cleasOrderPicker = false, moduleCode 
     return await res.blob();
   };
 
-  const handleView = async (doc) => {
-    const blob = await fetchDocumentBlob(doc);
-    if (!blob) return;
-    window.open(URL.createObjectURL(blob), '_blank');
-  };
+  const handleView = (doc) => setPreviewDocument(doc);
 
   const handleDownload = async (doc) => {
     const blob = await fetchDocumentBlob(doc);
@@ -236,7 +237,17 @@ export const DocumentsSection = ({ caseId, cleasOrderPicker = false, moduleCode 
               </div>
                <div>
                   <label htmlFor="document-file" className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Archivos</label>
-                  <Input id="document-file" type="file" multiple onChange={(e) => setUploadFiles(Array.from(e.target.files ?? []))} />
+                   <Input id="document-file" type="file" multiple onChange={(e) => {
+                     const selected = Array.from(e.target.files ?? []);
+                     const tooLarge = selected.find((file) => file.size > MAX_RESUMABLE_UPLOAD_SIZE);
+                     if (tooLarge) {
+                       setUploadFiles([]);
+                       setDocumentationFeedback(`“${tooLarge.name}” supera el límite de 512 MB por archivo.`);
+                       return;
+                     }
+                     setDocumentationFeedback('');
+                     setUploadFiles(selected);
+                   }} />
                   {uploadFiles.length > 0 ? <p className="mt-1 text-xs text-muted-foreground">{uploadFiles.length} archivo(s) seleccionado(s).</p> : null}
                </div>
                 {requiresDate ? (
@@ -352,6 +363,7 @@ export const DocumentsSection = ({ caseId, cleasOrderPicker = false, moduleCode 
           {documentationFeedback}
         </p>
       </div> : null}
+      <DocumentPreviewDialog documents={allDocuments} initialDocument={previewDocument} fetchBlob={fetchDocumentBlob} onDownload={handleDownload} onClose={() => setPreviewDocument(null)} />
       </> : null}
     </div>
   );

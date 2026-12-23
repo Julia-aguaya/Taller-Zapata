@@ -208,13 +208,13 @@ public class CaseReadinessService {
         } else if ("CLEAS".equals(caseType.getCode())) {
             CaseCleasEntity definition = caseCleasRepository.findByCaseId(caseId).orElse(null);
             if (isFavorableTotalLossCleas(definition) && !cleasClosurePolicy.blocksDownstream(definition)) {
-                CaseReadinessTabResponse tramiteTab = buildTodoRiesgoGestionTramiteReadiness(caseId);
+                CaseReadinessTabResponse tramiteTab = withDocumentationRequirement(buildTodoRiesgoGestionTramiteReadiness(caseId), caseEntity);
                 tabs.add(tramiteTab);
                 tabs.add(buildTodoRiesgoPresupuestoReadiness(caseId, principalVehicle, tramiteTab.completed()));
                 tabs.add(buildTodoRiesgoReparacionReadiness(caseEntity, hasGeneratedBudget(caseId)));
                 tabs.add(buildTodoRiesgoPagosReadiness(caseId));
             } else {
-                tabs.add(buildCleasGestionTramiteReadiness(definition));
+                tabs.add(buildCleasGestionTramiteReadiness(caseEntity, definition));
                 tabs.add(buildCleasDownstreamReadiness("PRESUPUESTO", definition));
                 tabs.add(buildCleasDownstreamReadiness("GESTION_REPARACION", definition));
                 tabs.add(buildCleasDownstreamReadiness("PAGOS", definition));
@@ -285,11 +285,19 @@ public class CaseReadinessService {
         }
     }
 
-    private CaseReadinessTabResponse buildCleasGestionTramiteReadiness(CaseCleasEntity definition) {
+    private CaseReadinessTabResponse buildCleasGestionTramiteReadiness(CaseEntity caseEntity, CaseCleasEntity definition) {
         List<String> blocking = new ArrayList<>();
         if (definition == null || definition.getScopeCode() == null) blocking.add("Falta indicar el alcance del CLEAS");
         if (definition == null || definition.getOpinionCode() == null) blocking.add("Falta cargar el dictamen CLEAS");
+        if (!documentationWorkflowStateService.isComplete(caseEntity)) blocking.add("Carpeta con documentacion pendiente");
         return toTab("GESTION_TRAMITE", true, blocking, List.of());
+    }
+
+    private CaseReadinessTabResponse withDocumentationRequirement(CaseReadinessTabResponse tab, CaseEntity caseEntity) {
+        if (documentationWorkflowStateService.isComplete(caseEntity)) return tab;
+        List<String> blocking = new ArrayList<>(tab.blockingReasons());
+        blocking.add("Carpeta con documentacion pendiente");
+        return toTab(tab.tabCode(), tab.allowed(), blocking, tab.warningReasons());
     }
 
     private boolean isFavorableTotalLossCleas(CaseCleasEntity definition) {

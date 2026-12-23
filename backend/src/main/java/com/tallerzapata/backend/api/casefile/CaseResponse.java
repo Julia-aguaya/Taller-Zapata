@@ -42,6 +42,13 @@ public record CaseResponse(
         String principalCustomerName,
         String principalCustomerFirstName,
         String principalCustomerLastName,
-        String principalVehiclePlate
+        String principalVehiclePlate,
+        Long companyId,
+        String companyName,
+        String clientClaimNumber,
+        String thirdPartyClaimNumber,
+        String workshopWhatsapp,
+        String processorName,
+        String inspectorName
 ) {
 }

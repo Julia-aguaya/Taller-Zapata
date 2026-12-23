@@ -4,6 +4,7 @@ public record CaseThirdPartyWorkshopResponse(
         Long caseId,
         Long thirdPartyCompanyId,
         String claimReference,
+        String thirdPartyClaimNumber,
         Long thirdPartyVehicleId,
         Long driverCasePersonId,
         Long driverPersonId,

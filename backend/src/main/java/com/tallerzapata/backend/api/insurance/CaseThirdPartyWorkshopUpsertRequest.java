@@ -5,6 +5,7 @@ import jakarta.validation.Valid;
 public record CaseThirdPartyWorkshopUpsertRequest(
         Long thirdPartyCompanyId,
         String claimReference,
+        String thirdPartyClaimNumber,
         Long thirdPartyVehicleId,
         Long driverPersonId,
         Long processorPersonId,

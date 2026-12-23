@@ -26,3 +26,9 @@ export const generateCaseBudget = (caseId, payload, idempotencyKey, { signal } =
   body: JSON.stringify(payload),
   signal,
 });
+
+export const decideParticularBudget = (caseId, payload, idempotencyKey) => requestJson(`/cases/${caseId}/budget/decision`, {
+  method: 'POST',
+  headers: { 'Idempotency-Key': idempotencyKey },
+  body: JSON.stringify(payload),
+});

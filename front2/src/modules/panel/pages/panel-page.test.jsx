@@ -6,19 +6,21 @@ let panelResponse;
 let casesResponse;
 let tasksResponse;
 let caseCatalogsResponse;
+let caseQueryKeys;
 
 const navigateMock = vi.fn();
 const refetchMock = vi.fn();
 
 vi.mock('@tanstack/react-query', () => ({
   useQuery: ({ queryKey }) => {
+    if (Array.isArray(queryKey) && queryKey[0] === 'panel' && queryKey[1] === 'cases') caseQueryKeys.push(queryKey);
     const key = Array.isArray(queryKey) ? queryKey.join('/') : String(queryKey);
 
     if (key === 'panel/general') {
       return { data: panelResponse, isLoading: false, isError: false, isFetching: false, refetch: refetchMock };
     }
 
-    if (key === 'panel/cases') {
+    if (key.startsWith('panel/cases')) {
       return { data: casesResponse, isLoading: false, isError: false, isFetching: false, refetch: refetchMock };
     }
 
@@ -48,6 +50,7 @@ describe('PanelPage', () => {
   beforeEach(() => {
     navigateMock.mockReset();
     refetchMock.mockReset();
+    caseQueryKeys = [];
 
     panelResponse = {
       generatedAt: '2026-07-26T12:30:00Z',
@@ -259,7 +262,7 @@ describe('PanelPage', () => {
     await user.click(screen.getByRole('button', { name: /Pendientes de turno/ }));
     expect(screen.getByRole('tab', { name: 'Prioridades' })).toHaveAttribute('aria-selected', 'true');
 
-    await user.type(screen.getByLabelText('Buscar por cliente, patente o carpeta'), 'Ana');
+    await user.type(screen.getByLabelText('Buscar por cliente, patente, carpeta o siniestro'), 'Ana');
     await user.click(screen.getByRole('button', { name: 'Aplicar' }));
 
     expect(screen.getAllByText('CAR-001').length).toBeGreaterThan(0);
@@ -326,6 +329,52 @@ describe('PanelPage', () => {
     expect(screen.getByRole('button', { name: /Pagos pendientes/ })).toHaveTextContent('1');
   });
 
+  it('pagina las carpetas abiertas sin perder el filtro activo', async () => {
+    const user = userEvent.setup();
+    casesResponse = { ...casesResponse, totalPages: 2, totalElements: 101 };
+
+    render(<PanelPage />);
+
+    await user.selectOptions(screen.getByLabelText('Estado de carpeta'), 'ABIERTA');
+    await user.click(screen.getByRole('button', { name: 'Aplicar' }));
+    expect(screen.getByText('Página 1 de 2')).toBeInTheDocument();
+    expect(caseQueryKeys.at(-1)).toEqual(['panel', 'cases', 0, expect.objectContaining({ folderStatus: 'ABIERTA' })]);
+
+    await user.click(screen.getByRole('button', { name: 'Siguiente' }));
+    expect(screen.getByText('Página 2 de 2')).toBeInTheDocument();
+    expect(caseQueryKeys.at(-1)).toEqual(['panel', 'cases', 1, expect.objectContaining({ folderStatus: 'ABIERTA' })]);
+
+    await user.click(screen.getByRole('button', { name: 'Anterior' }));
+    expect(screen.getByText('Página 1 de 2')).toBeInTheDocument();
+    expect(caseQueryKeys.at(-1)).toEqual(['panel', 'cases', 0, expect.objectContaining({ folderStatus: 'ABIERTA' })]);
+  });
+
+  it('muestra documentación pendiente sólo para los tipos de carpeta que la requieren', async () => {
+    const user = userEvent.setup();
+    casesResponse.items[1] = { ...casesResponse.items[1], caseTypeCode: 'CLEAS', currentDocumentationStateCode: 'PENDIENTE_DOCS' };
+    casesResponse.items[3] = { ...casesResponse.items[3], caseTypeCode: 'RECUPERO_FRANQUICIA', currentDocumentationStateCode: 'COMPLETA' };
+    casesResponse.items[0] = { ...casesResponse.items[0], caseTypeCode: 'PARTICULAR', currentDocumentationStateCode: 'PENDIENTE_DOCS' };
+
+    render(<PanelPage />);
+    await user.click(screen.getByRole('tab', { name: 'Todos los abiertos' }));
+
+    expect(screen.getAllByText('Documentación pendiente').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Completa').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('No aplica').length).toBeGreaterThan(0);
+  });
+
+  it('muestra contactos y conserva marcadores cuando faltan datos', () => {
+    casesResponse.items[0] = { ...casesResponse.items[0], workshopWhatsapp: '341 555 0101', processorName: 'Ana Tramitadora', inspectorName: 'Iván Inspector' };
+
+    render(<PanelPage />);
+
+    expect(screen.getAllByText('341 555 0101').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Ana Tramitadora').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Iván Inspector').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Sin informar').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Sin asignar').length).toBeGreaterThan(0);
+  });
+
   it('deriva el color de prioridad del codigo resuelto y etiqueta las acciones de carpeta', () => {
     panelResponse.priorityBuckets[0].code = 'ATTENTION';
 
@@ -349,7 +398,7 @@ describe('PanelPage', () => {
 
     render(<PanelPage />);
 
-    await user.type(screen.getByLabelText('Buscar por cliente, patente o carpeta'), 'ZZZ');
+    await user.type(screen.getByLabelText('Buscar por cliente, patente, carpeta o siniestro'), 'ZZZ');
     await user.click(screen.getByRole('button', { name: 'Aplicar' }));
 
     expect(screen.getByText('No encontramos carpetas con estos filtros.')).toBeInTheDocument();

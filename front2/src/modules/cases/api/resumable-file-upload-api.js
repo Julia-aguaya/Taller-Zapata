@@ -1,6 +1,7 @@
 import { requestJson } from '@/shared/api/http-client';
 
 export const FILE_UPLOAD_CHUNK_SIZE = 5 * 1024 * 1024;
+export const MAX_RESUMABLE_UPLOAD_SIZE = 512 * 1024 * 1024;
 export const RESUMABLE_UPLOAD_STORAGE_KEY = 'taller-zapata.resumable-document-uploads.v2';
 const MAX_ATTEMPTS = 3;
 
@@ -76,6 +77,9 @@ const hasValidSessionShape = (session, chunkCount) => (
 const isExpired = (expiresAt) => !expiresAt || Number.isNaN(Date.parse(expiresAt)) || Date.parse(expiresAt) <= Date.now();
 
 export const uploadFileResumably = async ({ file, metadata, relation }) => {
+  if (file.size > MAX_RESUMABLE_UPLOAD_SIZE) {
+    throw new Error('El archivo supera el límite de 512 MB permitido para adjuntos.');
+  }
   const chunkCount = Math.ceil(file.size / FILE_UPLOAD_CHUNK_SIZE);
   const createRequest = {
     ...metadata,

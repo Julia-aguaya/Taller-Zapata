@@ -17,7 +17,7 @@ vi.mock('@tanstack/react-query', () => ({
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/shared/auth/session-storage', () => ({ readStoredAuth: () => ({ userId: '1' }) }));
 vi.mock('@/modules/cases/components/documents-section', () => ({
-  DocumentsSection: ({ caseId }) => <div data-testid="documents-section" data-case-id={caseId}><h4>Documentación</h4><button type="button">Agregar items</button></div>,
+  DocumentsSection: ({ caseId, title, fileGroup }) => <div data-testid={fileGroup ? `documents-section-${fileGroup}` : 'documents-section'} data-case-id={caseId}><h4>{title || 'Documentación'}</h4><button type="button">Agregar items</button></div>,
 }));
 vi.mock('@/modules/cases/components/third-party-workshop-editor', () => ({
   ThirdPartyWorkshopEditor: ({ caseDetail }) => <div data-testid="third-party-flow" data-case-type={caseDetail.caseTypeCode}>Flujo específico de terceros</div>,
@@ -50,13 +50,14 @@ const MountedGestionTramiteEditor = ({ overrides }) => {
 const mount = (overrides = {}) => render(<MemoryRouter><MountedGestionTramiteEditor overrides={overrides} /></MemoryRouter>);
 
 describe('GestionTramiteEditor', () => {
-  it('renders all 6 sections for TODO_RIESGO', () => {
+  it('renders photo and document sections for TODO_RIESGO', () => {
     mount();
     expect(screen.getByText('Datos generales del trámite')).toBeTruthy();
     expect(screen.getByText('Datos del seguro')).toBeTruthy();
     expect(screen.getByText('Datos del siniestro')).toBeTruthy();
     expect(screen.getByText('Franquicia')).toBeTruthy();
-    expect(screen.getByText('Documentación')).toBeTruthy();
+    expect(screen.getByText('Fotos')).toBeTruthy();
+    expect(screen.getByText('Documentos')).toBeTruthy();
     expect(screen.getByText('Tramitacion')).toBeTruthy();
   });
 
@@ -221,6 +222,6 @@ describe('GestionTramiteEditor', () => {
 
   it('shows Agregar items button for documents', () => {
     mount();
-    expect(screen.getByText('Agregar items')).toBeTruthy();
+    expect(screen.getAllByText('Agregar items')).toHaveLength(2);
   });
 });

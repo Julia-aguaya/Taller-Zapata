@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Eye, FileDown, ImagePlus, Plus, Save, ShieldCheck, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { closeCaseBudget, generateCaseBudget, upsertCaseBudget } from '@/modules/cases/api/budget-api';
+import { closeCaseBudget, decideParticularBudget, generateCaseBudget, upsertCaseBudget } from '@/modules/cases/api/budget-api';
 import { BudgetComparisonPanel } from '@/modules/cases/components/budget-comparison-panel';
 import { createBudgetActionType, getBudgetCatalogs } from '@/modules/cases/api/budget-catalogs-api';
 import { requestJson } from '@/shared/api/http-client';
@@ -37,14 +37,14 @@ const replacementDecisionLabel = (option) => {
 };
 
 const createEmptyItem = (visualOrder = 1) => ({
-  id: null, visualOrder, affectedPiece: '', taskCode: 'CHAPA',
+  id: null, visualOrder, affectedPiece: '', taskCode: '',
   damageLevelCode: '', partDecisionCode: '', actionCode: '', requiresReplacement: false,
   partValue: '0', estimatedHours: '0', laborAmount: '0', active: true, providerId: null, providerSnapshot: null,
 });
 
 const toItemState = (item) => ({
   id: item.id, visualOrder: item.visualOrder, affectedPiece: item.affectedPiece || '',
-  taskCode: item.taskCode || 'CHAPA', damageLevelCode: item.damageLevelCode || '',
+  taskCode: item.taskCode ?? '', damageLevelCode: item.damageLevelCode ?? '',
   partDecisionCode: item.partDecisionCode || '', actionCode: item.actionCode || '',
   requiresReplacement: Boolean(item.requiresReplacement),
   partValue: item.partValue?.toString?.() || '0', estimatedHours: item.estimatedHours?.toString?.() || '0',
@@ -71,6 +71,7 @@ export const BudgetEditorPanel = ({ caseId, budget, caseDetail, workshopInfo, on
   const { session } = useSession();
   const catalogsQuery = useQuery({ queryKey: ['budget', 'catalogs'], queryFn: getBudgetCatalogs });
   const damageOptions = catalogsQuery.data?.damageLevelCodes ?? emptyOptions;
+  const taskOptions = catalogsQuery.data?.taskCodes ?? emptyOptions;
   const decisionOptions = catalogsQuery.data?.partDecisionCodes ?? emptyOptions;
   const actionOptions = catalogsQuery.data?.actionCodes ?? emptyOptions;
 
@@ -107,6 +108,7 @@ export const BudgetEditorPanel = ({ caseId, budget, caseDetail, workshopInfo, on
   const [actionItemIndex, setActionItemIndex] = useState(null);
   const [newActionName, setNewActionName] = useState('');
   const [actionCreationError, setActionCreationError] = useState('');
+  const [decisionForm, setDecisionForm] = useState({ decisionCode: 'ACEPTADO', acceptanceTypeCode: 'TOTAL', includesVat: true, agreedAmount: '', observation: '' });
   const comparisonHeadingRef = useRef(null);
   const saveSubmittingRef = useRef(false);
   const workshopPartsSubmittingRef = useRef(false);
@@ -117,6 +119,7 @@ export const BudgetEditorPanel = ({ caseId, budget, caseDetail, workshopInfo, on
   const canViewProviders = session?.authorities?.includes('proveedor.ver') ?? false;
   const canUploadBudgetDocuments = (session?.authorities?.includes('documento.subir') ?? false) && (session?.authorities?.includes('documento.relacionar') ?? false);
   const isThirdPartyWorkshop = caseDetail?.caseTypeCode === 'RECLAMO_TERCEROS';
+  const isParticular = caseDetail?.caseTypeCode === 'PARTICULAR';
   const tabIds = canViewComparison ? ['content', 'comparison'] : ['content'];
   const moveTab = (nextTab) => {
     setActiveTab(nextTab);
@@ -252,6 +255,18 @@ export const BudgetEditorPanel = ({ caseId, budget, caseDetail, workshopInfo, on
   });
   const workshopPartsMutation = useMutation({ mutationFn: () => syncWorkshopReplacementParts(caseId), onSuccess: async (result) => { await invalidateWorkspace(); toast.success(`Repuestos: ${result.incorporated} incorporados, ${result.updated} actualizados, ${result.alreadyExisted} ya existentes, ${result.unchanged} sin cambios.`); }, onError: (error) => toast.error(error?.name === 'AbortError' ? 'La actualización fue cancelada. Podés intentarlo nuevamente.' : error.message || 'No pude actualizar los repuestos.'), onSettled: () => { workshopPartsSubmittingRef.current = false; } });
   const partsSyncMutation = useMutation({ mutationFn: () => syncPartsFromBudget(caseId), onSuccess: async (result) => { await invalidateWorkspace(); toast.success(`${result.length} repuesto(s) sincronizado(s) desde el presupuesto.`); }, onError: (error) => toast.error(error.message || 'No pude sincronizar los repuestos.'), onSettled: () => { workshopPartsSubmittingRef.current = false; } });
+  const particularDecisionMutation = useMutation({
+    mutationFn: () => decideParticularBudget(caseId, {
+      expectedBudgetVersion: budget.currentVersion,
+      decisionCode: decisionForm.decisionCode,
+      acceptanceTypeCode: decisionForm.decisionCode === 'ACEPTADO' ? decisionForm.acceptanceTypeCode : null,
+      includesVat: decisionForm.decisionCode === 'ACEPTADO' ? decisionForm.includesVat : null,
+      agreedAmount: decisionForm.decisionCode === 'ACEPTADO' ? toDecimal(decisionForm.agreedAmount || budget.totalQuoted) : null,
+      observation: decisionForm.observation || null,
+    }, randomUuid()),
+    onSuccess: async () => { await invalidateWorkspace(); toast.success(decisionForm.decisionCode === 'ACEPTADO' ? 'Presupuesto aceptado y pasado a cobro pendiente.' : 'Presupuesto rechazado.'); },
+    onError: (error) => toast.error(error.message || 'No pude registrar la decisión del presupuesto.'),
+  });
 
   const guardedSave = (closeAfterSave) => {
     if (saveMutation.isPending || saveSubmittingRef.current) return;
@@ -334,7 +349,7 @@ export const BudgetEditorPanel = ({ caseId, budget, caseDetail, workshopInfo, on
   });
 
   return (
-    <div className="mt-5 space-y-5">
+      <div className="mt-5 space-y-5">
       {/* Barra superior */}
        <div className="flex flex-wrap items-center gap-2">
         <div className="flex items-center gap-2 rounded-2xl border border-border/60 bg-card px-4 py-2 text-sm font-medium">{workshopInfo?.branchName || 'Taller Zapata'}</div>
@@ -347,9 +362,11 @@ export const BudgetEditorPanel = ({ caseId, budget, caseDetail, workshopInfo, on
           <Button onClick={() => guardedSave(true)} disabled={saveMutation.isPending}><ShieldCheck className="mr-1.5 h-4 w-4" />{saveMutation.isPending ? 'Generando presupuesto...' : 'Generar presupuesto'}</Button>
           {saveMutation.isPending && generationAttemptRef.current ? <Button variant="outline" onClick={() => cancelGeneration('Se canceló la espera. Podés reintentar: se recuperará sin duplicar el presupuesto.')}>Cancelar espera</Button> : null}
         </div>
-      </div>
+       </div>
 
-      <div role="tablist" aria-label="Presupuesto" className="flex w-fit rounded-xl border border-border/60 bg-muted/40 p-1">
+       {isParticular && budget?.reportStatusCode === 'CERRADO' ? <ParticularBudgetDecisionCard budget={budget} form={decisionForm} onChange={setDecisionForm} onSubmit={() => particularDecisionMutation.mutate()} submitting={particularDecisionMutation.isPending} /> : null}
+
+       <div role="tablist" aria-label="Presupuesto" className="flex w-fit rounded-xl border border-border/60 bg-muted/40 p-1">
         {tabIds.map((id) => <button key={id} id={`budget-tab-${id}`} role="tab" aria-selected={activeTab === id} aria-controls={`budget-panel-${id}`} tabIndex={activeTab === id ? 0 : -1} className={`min-h-11 rounded-lg px-4 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${activeTab === id ? 'bg-card shadow-sm' : 'text-muted-foreground'}`} onClick={() => setActiveTab(id)} onKeyDown={(event) => { const current = tabIds.indexOf(activeTab); let next = current; if (event.key === 'ArrowRight') next = (current + 1) % tabIds.length; if (event.key === 'ArrowLeft') next = (current + tabIds.length - 1) % tabIds.length; if (event.key === 'Home') next = 0; if (event.key === 'End') next = tabIds.length - 1; if (next !== current) { event.preventDefault(); moveTab(tabIds[next]); } }}>{id === 'content' ? 'Contenido actual' : 'Comparación'}</button>)}
       </div>
       <p className="sr-only" aria-live="polite">{comparisonAnnouncement}</p>
@@ -392,7 +409,8 @@ export const BudgetEditorPanel = ({ caseId, budget, caseDetail, workshopInfo, on
           <table className="w-full border-collapse text-sm">
             <thead className="bg-muted/50 text-left">
               <tr>
-                <th className="px-4 py-3 text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">Pieza afectada</th>
+                <th className="min-w-[260px] px-4 py-3 text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">Pieza afectada</th>
+                <th className="px-4 py-3 text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">Tarea</th>
                 <th className="px-4 py-3 text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">Acción a ejecutar</th>
                 <th className="px-4 py-3 text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">Nivel de daño</th>
                 <th className="px-4 py-3 text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">Decisión</th>
@@ -404,9 +422,10 @@ export const BudgetEditorPanel = ({ caseId, budget, caseDetail, workshopInfo, on
             <tbody>
               {normalizedItems.map((item, index) => (
                 <tr key={`${item.id || 'new'}-${index}`} className="border-t border-border/40 hover:bg-accent/20">
-                  <td className="px-4 py-2"><Input className="h-10 rounded-xl text-sm" value={item.affectedPiece} onChange={(e) => updateItem(setItems, index, 'affectedPiece', e.target.value)} placeholder="Ej: Guardabarros del. der." /></td>
-                  <td className="px-4 py-2"><select aria-label={`Acción para ${item.affectedPiece || `línea ${index + 1}`}`} className="h-10 w-full min-w-[130px] rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-primary" value={item.actionCode} onChange={(e) => e.target.value === '__ADD_ACTION_TYPE__' ? openActionCreation(index) : updateItem(setItems, index, 'actionCode', e.target.value)}><option value="">Seleccioná una acción</option>{actionOptions.map((o) => <option key={o.code} value={o.code}>{o.name}</option>)}{canManageActionCatalog ? <option value="__ADD_ACTION_TYPE__">Agregar tipo de acción</option> : null}</select></td>
-                  <td className="px-4 py-2"><select aria-label={`Nivel de daño para ${item.affectedPiece || `línea ${index + 1}`}`} className="h-10 w-full min-w-[130px] rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-primary" value={item.damageLevelCode} onChange={(e) => updateItem(setItems, index, 'damageLevelCode', e.target.value)}><option value="">Seleccioná un nivel de daño</option>{damageOptions.map((o) => <option key={o.code} value={o.code}>{o.name}</option>)}</select></td>
+                  <td className="min-w-[260px] px-4 py-2"><Input className="h-10 rounded-xl text-sm" value={item.affectedPiece} onChange={(e) => updateItem(setItems, index, 'affectedPiece', e.target.value)} placeholder="Ej: Guardabarros delantero derecho" /></td>
+                  <td className="px-4 py-2"><select aria-label={`Tarea para ${item.affectedPiece || `línea ${index + 1}`}`} className="h-10 w-full min-w-[130px] rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-primary" value={item.taskCode} onChange={(e) => updateItem(setItems, index, 'taskCode', e.target.value)}><option value="">Seleccionar…</option>{taskOptions.map((option) => <option key={option.code} value={option.code}>{option.name}</option>)}</select></td>
+                  <td className="px-4 py-2"><select aria-label={`Acción para ${item.affectedPiece || `línea ${index + 1}`}`} className="h-10 w-full min-w-[130px] rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-primary" value={item.actionCode} onChange={(e) => e.target.value === '__ADD_ACTION_TYPE__' ? openActionCreation(index) : updateItem(setItems, index, 'actionCode', e.target.value)}><option value="">Seleccionar…</option>{actionOptions.map((o) => <option key={o.code} value={o.code}>{o.name}</option>)}{canManageActionCatalog ? <option value="__ADD_ACTION_TYPE__">Agregar tipo de acción</option> : null}</select></td>
+                  <td className="px-4 py-2"><select aria-label={`Nivel de daño para ${item.affectedPiece || `línea ${index + 1}`}`} className="h-10 w-full min-w-[130px] rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-primary" value={item.damageLevelCode} onChange={(e) => updateItem(setItems, index, 'damageLevelCode', e.target.value)}><option value="">Seleccionar…</option>{damageOptions.map((o) => <option key={o.code} value={o.code}>{o.name}</option>)}</select></td>
                   <td className="px-4 py-2"><select aria-label={`Decisión para ${item.affectedPiece || `línea ${index + 1}`}`} className="h-10 w-full min-w-[110px] rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-primary" value={item.partDecisionCode} onChange={(e) => updateItem(setItems, index, 'partDecisionCode', e.target.value)}><option value="">Definí una decisión</option>{decisionOptions.map((o) => <option key={o.code} value={o.code} disabled={o.code === 'A_VERIFICAR'}>{replacementDecisionLabel(o)}</option>)}</select></td>
                   <td className="min-w-[220px] px-4 py-2"><ProviderSelector value={item.providerSnapshot || ''} providerId={item.providerId} canSearch={canViewProviders} allowManual={false} ariaLabel={`Proveedor para ${item.affectedPiece || `línea ${index + 1}`}`} onChange={({ providerId, snapshot }) => setItems((current) => current.map((entry, entryIndex) => entryIndex === index ? { ...entry, providerId, providerSnapshot: snapshot } : entry))} /></td>
                   <td className="px-4 py-2"><Input className="h-10 w-28 rounded-xl text-right text-sm" type="number" min="0" step="0.01" value={item.partValue} onChange={(e) => updateItem(setItems, index, 'partValue', e.target.value)} /></td>
@@ -533,3 +552,21 @@ export const BudgetEditorPanel = ({ caseId, budget, caseDetail, workshopInfo, on
 };
 
 const updateItem = (setItems, index, key, value) => { setItems((c) => c.map((item, ci) => ci === index ? { ...item, [key]: value } : item)); };
+
+const ParticularBudgetDecisionCard = ({ budget, form, onChange, onSubmit, submitting }) => {
+  const decision = budget.particularDecision;
+  const totalQuoted = toDecimal(budget.totalQuoted);
+  if (decision) return <section className="rounded-2xl border border-primary/30 bg-primary/5 p-5" aria-label="Decisión del presupuesto particular">
+    <h3 className="text-base font-semibold">{decision.decisionCode === 'ACEPTADO' ? 'Presupuesto aceptado · Pendiente de cobro' : 'Presupuesto rechazado'}</h3>
+    {decision.decisionCode === 'ACEPTADO' ? <p className="mt-2 text-sm">Importe acordado: <strong>{fmt(decision.agreedAmount)}</strong> · {decision.acceptanceTypeCode === 'PARCIAL' ? 'Aceptación parcial' : 'Aceptación total'}{decision.includesVat ? ' · Incluye IVA' : ' · Sin IVA'}.</p> : null}
+    {decision.observation ? <p className="mt-2 text-sm text-muted-foreground">Observación: {decision.observation}</p> : null}
+    {decision.decisionCode === 'ACEPTADO' ? <p className="mt-3 text-sm text-muted-foreground">El cobro sigue pendiente: se registra un movimiento financiero recién cuando el cliente paga efectivamente.</p> : null}
+  </section>;
+  return <section className="rounded-2xl border border-primary/30 bg-primary/5 p-5" aria-label="Aceptar o rechazar presupuesto particular">
+    <h3 className="text-base font-semibold">Decisión del cliente</h3><p className="mt-1 text-sm text-muted-foreground">La aceptación crea una única obligación pendiente de cobro; no registra un pago.</p>
+    <div className="mt-4 flex flex-wrap gap-2"><Button type="button" variant={form.decisionCode === 'ACEPTADO' ? 'default' : 'outline'} onClick={() => onChange((current) => ({ ...current, decisionCode: 'ACEPTADO' }))}>Aceptar y pasar a Pagos</Button><Button type="button" variant={form.decisionCode === 'RECHAZADO' ? 'destructive' : 'outline'} onClick={() => onChange((current) => ({ ...current, decisionCode: 'RECHAZADO' }))}>Rechazar</Button></div>
+    {form.decisionCode === 'ACEPTADO' ? <div className="mt-4 grid gap-3 md:grid-cols-3"><label className="text-sm">Alcance<select className="mt-1 h-10 w-full rounded-xl border bg-background px-3" value={form.acceptanceTypeCode} onChange={(event) => onChange((current) => ({ ...current, acceptanceTypeCode: event.target.value, agreedAmount: event.target.value === 'TOTAL' ? String(totalQuoted) : current.agreedAmount }))}><option value="TOTAL">Total</option><option value="PARCIAL">Parcial</option></select></label><label className="text-sm">Importe acordado<Input className="mt-1" type="number" min="0.01" max={totalQuoted} step="0.01" value={form.acceptanceTypeCode === 'TOTAL' ? totalQuoted : form.agreedAmount} disabled={form.acceptanceTypeCode === 'TOTAL'} onChange={(event) => onChange((current) => ({ ...current, agreedAmount: event.target.value }))} /></label><label className="text-sm">IVA<select className="mt-1 h-10 w-full rounded-xl border bg-background px-3" value={form.includesVat ? 'SI' : 'NO'} onChange={(event) => onChange((current) => ({ ...current, includesVat: event.target.value === 'SI' }))}><option value="SI">Incluido</option><option value="NO">No incluido</option></select></label></div> : null}
+    <label className="mt-4 block text-sm">{form.decisionCode === 'RECHAZADO' ? 'Motivo de rechazo' : form.acceptanceTypeCode === 'PARCIAL' ? 'Observación de la aceptación parcial' : 'Observación (opcional)'}<Textarea className="mt-1" value={form.observation} onChange={(event) => onChange((current) => ({ ...current, observation: event.target.value }))} /></label>
+    <div className="mt-4 flex justify-end"><Button type="button" onClick={onSubmit} disabled={submitting}>{submitting ? 'Guardando…' : form.decisionCode === 'ACEPTADO' ? 'Confirmar y pasar a Pagos' : 'Confirmar rechazo'}</Button></div>
+  </section>;
+};

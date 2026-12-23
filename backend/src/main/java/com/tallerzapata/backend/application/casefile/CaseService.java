@@ -75,7 +75,6 @@ import com.tallerzapata.backend.infrastructure.security.AuthenticatedUser;
 import com.tallerzapata.backend.infrastructure.security.CurrentUserService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.data.domain.Sort;
-import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -263,18 +262,7 @@ public class CaseService {
                 ? financialMovementRepository.findAll(Sort.by(Sort.Direction.DESC, "movementAt").and(Sort.by(Sort.Direction.DESC, "id")))
                 : List.of();
 
-        boolean hasTextSearch = filters != null && filters.q() != null && !filters.q().isBlank();
-        List<CaseEntity> allCases;
-        if (hasTextSearch) {
-            String normalizedQuery = filters.q().trim().toLowerCase(Locale.ROOT);
-            allCases = caseRepository.searchAutocomplete(
-                    normalizedQuery,
-                    normalizedQuery,
-                    Pageable.unpaged()
-            );
-        } else {
-            allCases = caseRepository.findAll(Sort.by(Sort.Direction.DESC, "id"));
-        }
+        List<CaseEntity> allCases = caseRepository.findAll(Sort.by(Sort.Direction.DESC, "id"));
 
         Map<Long, PersonEntity> personsById;
         Map<Long, VehicleEntity> vehiclesById;
@@ -658,7 +646,7 @@ public class CaseService {
         // el recupero no escribe nunca sobre la carpeta TODO_RIESGO de origen.
         caseThirdPartyRepository.findByCaseId(baseCaseId).ifPresent(source -> {
             CaseThirdPartyEntity copy = new CaseThirdPartyEntity();
-            copy.setCaseId(childId); copy.setThirdPartyCompanyId(source.getThirdPartyCompanyId()); copy.setClaimReference(source.getClaimReference());
+            copy.setCaseId(childId); copy.setThirdPartyCompanyId(source.getThirdPartyCompanyId()); copy.setClaimReference(source.getClaimReference()); copy.setThirdPartyClaimNumber(source.getThirdPartyClaimNumber());
             copy.setDocumentationStatusCode(source.getDocumentationStatusCode()); copy.setDocumentationAccepted(source.getDocumentationAccepted()); copy.setPartsProvisionModeCode(source.getPartsProvisionModeCode());
             copy.setMinimumLaborAmount(source.getMinimumLaborAmount()); copy.setMinimumPartsAmount(source.getMinimumPartsAmount()); copy.setBestQuotationSubtotal(source.getBestQuotationSubtotal());
             copy.setFinalPartsTotal(source.getFinalPartsTotal()); copy.setAmountToBillCompany(source.getAmountToBillCompany()); copy.setFinalAmountForWorkshop(source.getFinalAmountForWorkshop());
@@ -923,7 +911,22 @@ public class CaseService {
                 && matchesVisibleState(item.response().visibleTramiteState(), filters.visibleTramiteState())
                 && matchesVisibleState(item.response().visibleRepairState(), filters.visibleRepairState())
                 && matchesPaymentState(item.response(), filters.paymentStateCode())
+                && matchesCompany(item.response(), filters.companyId())
+                && matchesSearch(item.response(), filters.q())
                 && matchesPendingTasks(item.entity(), filters, pendingTasks);
+    }
+
+    private boolean matchesCompany(CaseResponse response, Long companyId) {
+        return companyId == null || companyId.equals(response.companyId());
+    }
+
+    private boolean matchesSearch(CaseResponse response, String query) {
+        String expected = normalizeText(query);
+        if (expected.isBlank()) return true;
+        return java.util.stream.Stream.of(response.folderCode(), response.orderNumber() == null ? null : String.valueOf(response.orderNumber()),
+                        response.principalCustomerName(), response.principalVehiclePlate(), response.companyName(),
+                        response.clientClaimNumber(), response.thirdPartyClaimNumber())
+                .filter(java.util.Objects::nonNull).map(this::normalizeText).anyMatch(value -> value.contains(expected));
     }
 
     private boolean matchesFolderStatus(CaseResponse response, String filterValue) {
@@ -1141,6 +1144,8 @@ public class CaseService {
                 .map(this::buildUserDisplayName)
                 .orElse(null);
 
+        CaseCompanySummary company = resolveCompanySummary(entity, caseType.getCode());
+        CaseContactSummary contacts = resolveContactSummary(entity, branch);
         return new CaseResponse(
                 entity.getId(),
                 entity.getPublicId(),
@@ -1179,7 +1184,14 @@ public class CaseService {
                 principalCustomerName,
                 principalCustomerFirstName,
                 principalCustomerLastName,
-                principalVehiclePlate
+                principalVehiclePlate,
+                company.id(),
+                company.name(),
+                company.clientClaimNumber(),
+                company.thirdPartyClaimNumber(),
+                contacts.workshopWhatsapp(),
+                contacts.processorName(),
+                contacts.inspectorName()
         );
     }
 
@@ -1220,6 +1232,8 @@ public class CaseService {
                 .map(this::buildUserDisplayName)
                 .orElse(null);
 
+        CaseCompanySummary company = resolveCompanySummary(entity, caseType.getCode());
+        CaseContactSummary contacts = resolveContactSummary(entity, branch);
         return new CaseResponse(
                 entity.getId(),
                 entity.getPublicId(),
@@ -1258,7 +1272,14 @@ public class CaseService {
                 principalCustomerName,
                 principalCustomerFirstName,
                 principalCustomerLastName,
-                principalVehiclePlate
+                principalVehiclePlate,
+                company.id(),
+                company.name(),
+                company.clientClaimNumber(),
+                company.thirdPartyClaimNumber(),
+                contacts.workshopWhatsapp(),
+                contacts.processorName(),
+                contacts.inspectorName()
         );
     }
 
@@ -1266,6 +1287,39 @@ public class CaseService {
         return ("PARTICULAR".equalsIgnoreCase(caseTypeCode) || insuranceRepairCasePolicy.isInsuranceRepair(caseTypeCode))
                 && visibleState != null ? visibleState.code() : null;
     }
+
+    private CaseCompanySummary resolveCompanySummary(CaseEntity entity, String caseTypeCode) {
+        CaseInsuranceEntity insurance = caseInsuranceRepository.findByCaseId(entity.getId()).orElse(null);
+        CaseThirdPartyEntity thirdParty = caseThirdPartyRepository.findByCaseId(entity.getId()).orElse(null);
+        String normalizedType = normalizeText(caseTypeCode);
+        Long companyId = ("RECLAMO_TERCEROS".equals(normalizedType) || "RECLAMO_TERCEROS_ABOGADO".equals(normalizedType))
+                ? thirdParty == null ? null : thirdParty.getThirdPartyCompanyId()
+                : insurance == null ? null : insurance.getInsuranceCompanyId();
+        String companyName = companyId == null ? null : insuranceCompanyRepository.findById(companyId).map(InsuranceCompanyEntity::getName).orElse(null);
+        return new CaseCompanySummary(companyId, companyName,
+                insurance == null ? null : insurance.getClaimNumber(),
+                thirdParty == null ? null : thirdParty.getThirdPartyClaimNumber());
+    }
+
+    private record CaseCompanySummary(Long id, String name, String clientClaimNumber, String thirdPartyClaimNumber) { }
+
+    private CaseContactSummary resolveContactSummary(CaseEntity entity, BranchEntity branch) {
+        return new CaseContactSummary(
+                branch.getWhatsapp(),
+                resolveCaseContactName(entity.getId(), "TRAMITADOR"),
+                resolveCaseContactName(entity.getId(), "INSPECTOR")
+        );
+    }
+
+    private String resolveCaseContactName(Long caseId, String roleCode) {
+        return casePersonRepository.findByCaseIdAndCaseRoleCodeOrderByIdAsc(caseId, roleCode).stream()
+                .findFirst()
+                .flatMap(contact -> personRepository.findById(contact.getPersonId()))
+                .map(PersonEntity::getNombreMostrar)
+                .orElse(null);
+    }
+
+    private record CaseContactSummary(String workshopWhatsapp, String processorName, String inspectorName) { }
 
     private String blankToNull(String value) {
         if (value == null || value.isBlank()) {

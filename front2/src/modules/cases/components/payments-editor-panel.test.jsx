@@ -128,6 +128,13 @@ const openPaymentForm = () => {
 };
 
 describe('PaymentsEditorPanel', () => {
+  it('shows an accepted Particular budget as pending without treating it as paid', () => {
+    render(<PaymentsEditorPanel {...baseProps} budget={{ ...baseProps.budget, particularDecision: { decisionCode: 'ACEPTADO', acceptanceTypeCode: 'PARCIAL', agreedAmount: 75000, observation: 'Saldo al finalizar' } }} particularFinanceSummary={{ ...baseProps.particularFinanceSummary, customerPaid: 0, paidInFull: false }} />);
+    expect(screen.getByText('Presupuesto aceptado pendiente de cobro')).toBeInTheDocument();
+    expect(screen.getByText(/Observación: Saldo al finalizar/)).toBeInTheDocument();
+    expect(screen.getByText(/Pendiente de cobro/)).toBeInTheDocument();
+    expect(screen.queryByText('Pago total')).toBeNull();
+  });
   // Aislamiento: sin este reset, el useQueryData de un test filtra al siguiente
   // (el spread de mount() preserva entradas viejas) y un summary CLEAS remanente
   // hace que openPaymentForm() clique "Registrar pago de compañía" en vez de

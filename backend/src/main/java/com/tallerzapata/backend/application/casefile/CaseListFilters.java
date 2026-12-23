@@ -16,6 +16,7 @@ public record CaseListFilters(
         String paymentStateCode,
         Boolean hasPendingTasks,
         Long pendingTaskAssignedUserId,
+        Long companyId,
         String q
 ) {
 }

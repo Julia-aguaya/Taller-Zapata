@@ -38,6 +38,27 @@ Deben mostrarse solo cuando corresponda, por ejemplo:
 - `FRANQUICIA` con dictamen `EN_CONTRA` calcula el cargo del cliente como `franquicia - importe exigido por la compañía`, limitado al total de la reparación; la compañía recibe el remanente;
 - las notas de crédito sólo se aplican a facturas del mismo caso, nunca superan su saldo y conservan tipo fiscal y punto de venta de la factura original;
 - el pago cliente → compañía puede documentarse de forma opcional y su evidencia queda vinculada y auditada en el caso CLEAS.
+- la Gestión del Trámite no queda completa mientras el estado de documentación de la carpeta no sea `COMPLETA`; esto evita mostrar como finalizada una carpeta vacía.
+
+## Estados visibles y documentación
+
+- los estados visibles de `Trámite` y `Reparación` son independientes: un cambio manual de uno no modifica el otro;
+- el override manual se persiste por carpeta, queda auditado y el listado resuelve esos estados antes de filtrar;
+- el Panel general informa `Documentación pendiente` para `TODO_RIESGO`, `CLEAS`, `RECUPERO_FRANQUICIA` y `RECLAMO_TERCEROS_ABOGADO` cuando el estado documental no es `COMPLETA`;
+- la documentación se gestiona con las transiciones `documentacion.completar` y `documentacion.marcar_incompleta`; su estado es funcional y no se infiere sólo de la cantidad de archivos adjuntos.
+
+## Panel general
+
+- el listado pagina en el servidor con bloques de 100 carpetas; `Anterior` y `Siguiente` mantienen los filtros aplicados;
+- el filtro `ABIERTA` permite recorrer todas las páginas de carpetas abiertas, incluidas las anteriores a la carpeta 071.
+- cada fila muestra el WhatsApp de la sucursal y los contactos de tramitador e inspector asignados a la carpeta; cuando no existen, el listado informa que están sin asignar.
+
+## Adjuntos de Gestión del Trámite
+
+- `Documentación del cliente` y `Documentación de terceros` son categorías nuevas; los tipos históricos se conservan sin reclasificarlos.
+- los adjuntos se ordenan visualmente en `Fotos` (MIME `image/*`) y `Documentos`; ambos incluyen adjuntos históricos asociados a la carpeta.
+- el visor interno admite imágenes, PDF, audio y video, con navegación anterior/siguiente dentro de los adjuntos de la carpeta; los formatos no compatibles mantienen la descarga.
+- la carga reanudable acepta hasta **512 MiB por archivo**, en fragmentos de 5 MiB. El formulario rechaza el archivo antes de iniciar la carga si supera ese límite. El endpoint multipart legado conserva su límite de 20 MiB por archivo y request.
 
 ## Automatizaciones requeridas
 

@@ -81,24 +81,14 @@ public class BudgetPdfService {
                 log.info("Sin logo asociado para la sucursal {}", branch == null ? "null" : branch.getCode());
             }
 
-            PdfPTable headerBand = new PdfPTable(2);
+            PdfPTable headerBand = new PdfPTable(1);
             headerBand.setWidthPercentage(100);
-            headerBand.setWidths(new float[]{1.15f, 0.85f});
             headerBand.setSpacingAfter(8);
-            PdfPCell brandCell = new PdfPCell();
-            brandCell.setPadding(8);
-            brandCell.setMinimumHeight(70);
-            String brandTitle = nullToStr(org == null ? null : org.getName());
-            String brandSubtitle = nullToStr(branch == null ? null : branch.getName());
-            Paragraph brandTitleParagraph = new Paragraph(brandTitle, brandFont);
-            brandCell.addElement(brandTitleParagraph);
-            brandCell.addElement(new Paragraph(brandSubtitle, brandSubFont));
             PdfPCell legalCell = new PdfPCell();
             legalCell.setPadding(8);
             legalCell.setMinimumHeight(70);
-            String legalText = buildLegalText(org, branch);
+            String legalText = buildLegalText(null, branch);
             legalCell.addElement(new Paragraph(legalText, normalFont));
-            headerBand.addCell(brandCell);
             headerBand.addCell(legalCell);
             document.add(headerBand);
 
@@ -322,6 +312,7 @@ public class BudgetPdfService {
 
     String buildLegalText(OrganizationEntity org, BranchEntity branch) {
         StringBuilder sb = new StringBuilder();
+        if (branch != null && branch.getName() != null) sb.append(branch.getName()).append("\n");
         if (org != null && org.getRazonSocial() != null) sb.append(org.getRazonSocial()).append("\n");
         if (branch != null && branch.getCuit() != null) sb.append("CUIT: ").append(branch.getCuit()).append("  ");
         if (branch != null && branch.getCondicionIva() != null) sb.append("IVA: ").append(branch.getCondicionIva()).append("\n");

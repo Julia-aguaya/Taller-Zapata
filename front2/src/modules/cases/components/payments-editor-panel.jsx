@@ -363,7 +363,7 @@ export const PaymentsEditorPanel = ({ caseId, caseDetail, budget, particularFina
     <>
     <div className="mt-5 space-y-5">
       {/* Resumen */}
-      <div className="rounded-3xl border border-border/70 bg-card p-5">
+       <div className="rounded-3xl border border-border/70 bg-card p-5">
         <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-primary/10 text-primary"><Receipt className="h-5 w-5" /></div>
         <h4 className="text-lg font-semibold">Pagos</h4>
         <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
@@ -378,7 +378,14 @@ export const PaymentsEditorPanel = ({ caseId, caseDetail, budget, particularFina
           {particularFinanceSummary?.hasAdvancePayment ? <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs text-amber-700 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-400">Tiene seña</span> : null}
           {particularFinanceSummary?.paidInFull ? <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-400"><CheckCircle className="h-3.5 w-3.5" />Pago total</span> : null}
         </div>
-      </div>
+        </div>
+
+       {isParticular && budget?.particularDecision?.decisionCode === 'ACEPTADO' ? <div className="rounded-3xl border border-primary/30 bg-primary/5 p-5" aria-label="Presupuesto pendiente de cobro">
+         <h4 className="text-lg font-semibold">Presupuesto aceptado pendiente de cobro</h4>
+         <div className="mt-4 grid gap-3 md:grid-cols-2"><MiniCard label="Importe acordado" value={formatCurrency(budget.particularDecision.agreedAmount)} highlight /><MiniCard label="Alcance" value={budget.particularDecision.acceptanceTypeCode === 'PARCIAL' ? 'Aceptación parcial' : 'Aceptación total'} /></div>
+         {budget.particularDecision.observation ? <p className="mt-4 text-sm text-muted-foreground">Observación: {budget.particularDecision.observation}</p> : null}
+         <p className="mt-4 text-sm text-muted-foreground">Pendiente de cobro. Registrar el pago efectivo desde “Nuevo pago”; esta obligación no se contabiliza como pago realizado.</p>
+       </div> : null}
 
        {/* ── Facturación y pago de la Compañía ── */}
         {isCompanyManaged ? (
@@ -596,10 +603,11 @@ export const PaymentsEditorPanel = ({ caseId, caseDetail, budget, particularFina
                   <tr key={m.id} className="border-b border-border/40 hover:bg-muted/30 transition-colors">
                     <td className="px-3 py-3 font-medium">{m.movementAt?.slice(0, 16).replace('T', ' ')}</td>
                      <td className="px-3 py-3">{m.flowOriginCode === 'ASEGURADORA' ? 'Compañía' : 'Cliente'}</td>
-                     <td className="px-3 py-3">
-                       <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${m.movementTypeCode === 'INGRESO' ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-400' : 'border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-400'}`}>{m.movementTypeCode}</span>
-                     </td>
-                    <td className="px-3 py-3 text-right font-medium">{formatCurrency(m.netAmount)}</td>
+                      <td className="px-3 py-3">
+                        <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${m.movementTypeCode === 'INGRESO' ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-400' : 'border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-400'}`}>{m.movementTypeCode}</span>
+                      </td>
+                     <td className="px-3 py-3 text-muted-foreground">{m.reason || m.externalReference || m.cancellationTypeCode || '—'}</td>
+                     <td className="px-3 py-3 text-right font-medium">{formatCurrency(m.netAmount)}</td>
                     <td className="px-3 py-3 text-muted-foreground">{m.paymentMethodCode || '—'}</td>
                      <td className="px-3 py-3">{m.cancellationTypeCode ? <span className="inline-flex items-center rounded-full border border-border/60 bg-muted/50 px-2.5 py-0.5 text-xs font-medium">{m.cancellationTypeCode}</span> : '—'}</td>
                      <td className="px-3 py-3 text-xs text-muted-foreground max-w-[150px] truncate">{m.movementTypeCode === 'EGRESO' ? `Anulado: ${m.reason || 'sí'}` : 'Vigente'}</td>

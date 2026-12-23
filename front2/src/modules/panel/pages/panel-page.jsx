@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, CalendarClock, ChevronDown, CircleDollarSign, Clock3, FolderOpen, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react';
 import { listOperationalTasks } from '@/modules/agenda/api/agenda-api';
-import { getCaseCatalogs } from '@/modules/cases/api/new-case-api';
+import { getCaseCatalogs, listInsuranceCompanies } from '@/modules/cases/api/new-case-api';
 import { getTaskDisplayStatus } from '@/modules/agenda/lib/agenda-helpers';
 import { listCases } from '@/modules/cases/api/cases-api';
 import { getPanelGeneral } from '@/modules/panel/api/panel-api';
@@ -15,6 +15,7 @@ import {
   buildFilterChips,
   buildFilterMaps,
   buildPendingTaskIndex,
+  buildBackendCaseFilters,
   clearFilter,
   formatCodeLabel,
   getAdvancedFilterCount,
@@ -86,6 +87,8 @@ const priorityBadgeVariantByCode = {
   URGENT: 'destructive',
   ATTENTION: 'secondary',
 };
+
+const DOCUMENTATION_TRACKED_CASE_TYPES = new Set(['TODO_RIESGO', 'CLEAS', 'RECUPERO_FRANQUICIA', 'RECLAMO_TERCEROS_ABOGADO']);
 
 const metricToneClassMap = {
   sky: {
@@ -329,6 +332,23 @@ function CasePaymentBadge({ item }) {
   );
 }
 
+function CaseDocumentationBadge({ item }) {
+  if (!DOCUMENTATION_TRACKED_CASE_TYPES.has(item.caseTypeCode)) return <span className="text-muted-foreground">No aplica</span>;
+  return item.currentDocumentationStateCode === 'COMPLETA'
+    ? <Badge variant="success">Completa</Badge>
+    : <Badge variant="destructive">Documentación pendiente</Badge>;
+}
+
+function CaseContacts({ item }) {
+  return (
+    <div className="space-y-1 text-xs">
+      <p><span className="text-muted-foreground">WhatsApp:</span> {item.workshopWhatsapp || 'Sin informar'}</p>
+      <p><span className="text-muted-foreground">Tramitador:</span> {item.processorName || 'Sin asignar'}</p>
+      <p><span className="text-muted-foreground">Inspector:</span> {item.inspectorName || 'Sin asignar'}</p>
+    </div>
+  );
+}
+
 function formatPendingTasks(count) {
   return `${count} tarea${count === 1 ? '' : 's'} pendiente${count === 1 ? '' : 's'}`;
 }
@@ -356,14 +376,15 @@ export const PanelPage = () => {
   const [appliedFilters, setAppliedFilters] = useState(EMPTY_CASE_FILTERS);
   const [isMoreFiltersOpen, setIsMoreFiltersOpen] = useState(false);
   const [validationMessage, setValidationMessage] = useState('');
+  const [page, setPage] = useState(0);
 
   const panelQuery = useQuery({
     queryKey: ['panel', 'general'],
     queryFn: getPanelGeneral,
   });
   const casesQuery = useQuery({
-    queryKey: ['panel', 'cases'],
-    queryFn: () => listCases({ size: 200 }),
+    queryKey: ['panel', 'cases', page, appliedFilters],
+    queryFn: () => listCases({ page, size: 100, ...buildBackendCaseFilters(appliedFilters) }),
     placeholderData: (previousData) => previousData,
   });
   const caseCatalogsQuery = useQuery({
@@ -371,6 +392,7 @@ export const PanelPage = () => {
     queryFn: getCaseCatalogs,
     retry: false,
   });
+  const companiesQuery = useQuery({ queryKey: ['insurance', 'companies'], queryFn: listInsuranceCompanies, retry: false });
   const tasksQuery = useQuery({
     queryKey: ['panel', 'tasks'],
     queryFn: () => listOperationalTasks({ size: 500 }),
@@ -384,12 +406,16 @@ export const PanelPage = () => {
   const priorityIndex = useMemo(() => buildPriorityIndex(priorityBuckets), [priorityBuckets]);
   const mergedItems = useMemo(() => buildMergedItems(caseItems, priorityIndex), [caseItems, priorityIndex]);
   const filterOptions = useMemo(
-    () => buildCaseFilterOptions({
-      items: mergedItems,
-      caseTypes: caseCatalogsQuery.data?.caseTypes ?? [],
-      pendingTasks,
-    }),
-    [caseCatalogsQuery.data?.caseTypes, mergedItems, pendingTasks],
+    () => {
+      const options = buildCaseFilterOptions({
+        items: mergedItems,
+        caseTypes: caseCatalogsQuery.data?.caseTypes ?? [],
+        pendingTasks,
+      });
+      const companies = companiesQuery.data?.map((company) => ({ value: String(company.id), label: company.name }));
+      return companies?.length ? { ...options, companies } : options;
+    },
+    [caseCatalogsQuery.data?.caseTypes, companiesQuery.data, mergedItems, pendingTasks],
   );
   const filterMaps = useMemo(() => buildFilterMaps(filterOptions), [filterOptions]);
   const pendingTaskIndex = useMemo(() => buildPendingTaskIndex(pendingTasks), [pendingTasks]);
@@ -497,10 +523,7 @@ export const PanelPage = () => {
   };
 
   const updateDraftFilter = (key, value) => {
-    setDraftFilters((current) => sanitizeFilters({
-      ...current,
-      [key]: value,
-    }));
+    setDraftFilters((current) => ({ ...current, [key]: value }));
   };
 
   const applyFilters = () => {
@@ -515,6 +538,7 @@ export const PanelPage = () => {
 
     setDraftFilters(nextFilters);
     setAppliedFilters(nextFilters);
+    setPage(0);
     setIsMoreFiltersOpen(false);
     scrollToResults();
   };
@@ -523,6 +547,7 @@ export const PanelPage = () => {
     setValidationMessage('');
     setDraftFilters(EMPTY_CASE_FILTERS);
     setAppliedFilters(EMPTY_CASE_FILTERS);
+    setPage(0);
     setSelectedMetric('');
   };
 
@@ -531,6 +556,7 @@ export const PanelPage = () => {
     setValidationMessage('');
     setAppliedFilters(nextFilters);
     setDraftFilters(nextFilters);
+    setPage(0);
   };
 
   const handleMetricClick = (metricKey) => {
@@ -649,9 +675,9 @@ export const PanelPage = () => {
               <div className="relative">
                 <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
-                  aria-label="Buscar por cliente, patente o carpeta"
+                  aria-label="Buscar por cliente, patente, carpeta o siniestro"
                   className="pl-11"
-                  placeholder="Buscar por cliente, patente o carpeta"
+                  placeholder="Buscar por cliente, patente, carpeta o siniestro"
                   value={draftFilters.q}
                   onChange={(event) => updateDraftFilter('q', event.target.value)}
                 />
@@ -682,6 +708,12 @@ export const PanelPage = () => {
                 {filterOptions.visibleRepairStates.map((option) => (
                   <option key={option.value} value={option.value}>{option.label}</option>
                 ))}
+              </Select>
+            </FilterField>
+            <FilterField label="Compañía">
+              <Select aria-label="Compañía" value={draftFilters.companyId} onChange={(event) => updateDraftFilter('companyId', event.target.value)}>
+                <option value="">Todas</option>
+                {filterOptions.companies.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
               </Select>
             </FilterField>
           </div>
@@ -878,6 +910,9 @@ export const PanelPage = () => {
                     <TableHead>Estado del tramite</TableHead>
                     <TableHead>Estado de reparacion</TableHead>
                     <TableHead>Estado de pago</TableHead>
+                    <TableHead>Compañía</TableHead>
+                    <TableHead>Contactos</TableHead>
+                    <TableHead>Documentación</TableHead>
                     <TableHead>Motivos</TableHead>
                     <TableHead className="w-24" />
                   </TableRow>
@@ -909,6 +944,9 @@ export const PanelPage = () => {
                       <TableCell className="hidden md:table-cell">
                         <CasePaymentBadge item={item} />
                       </TableCell>
+                       <TableCell className="hidden md:table-cell">{item.companyName || 'Sin informar'}</TableCell>
+                       <TableCell className="hidden md:table-cell"><CaseContacts item={item} /></TableCell>
+                       <TableCell className="hidden md:table-cell"><CaseDocumentationBadge item={item} /></TableCell>
                       <TableCell className="hidden md:table-cell">
                           <div className="flex flex-wrap gap-1">
                             <CaseReasons item={item} pendingTaskCount={taskMetaIndex.get(String(item.id))?.count} />
@@ -919,7 +957,7 @@ export const PanelPage = () => {
                           Abrir
                         </Button>
                       </TableCell>
-                      <TableCell className="block p-0 md:hidden" colSpan={7}>
+                       <TableCell className="block p-0 md:hidden" colSpan={10}>
                         <article className="p-4 sm:p-5">
                           <div className="flex items-start gap-2">
                             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
@@ -939,13 +977,19 @@ export const PanelPage = () => {
                           <div className="mt-3 space-y-1 text-sm">
                             <p className="break-words font-medium text-foreground">{item.principalCustomerName || item.title || 'Cliente sin nombre'}</p>
                             <p className="break-words text-muted-foreground">{item.principalVehiclePlate || 'Vehiculo sin informar'}</p>
+                            <p className="break-words text-muted-foreground">{item.companyName || 'Sin compañía'}</p>
                           </div>
 
-                          <div className="mt-3 grid grid-cols-3 gap-2">
+                           <div className="mt-3 grid grid-cols-3 gap-2">
                             <div className="min-w-0">
                               <span className="text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">Tramite</span>
                               <div className="mt-1"><CaseTramiteBadge item={item} /></div>
-                            </div>
+                           </div>
+                           <div className="mt-3 flex items-center justify-between gap-2 text-sm">
+                             <span className="text-muted-foreground">Documentación</span>
+                             <CaseDocumentationBadge item={item} />
+                           </div>
+                           <div className="mt-3"><CaseContacts item={item} /></div>
                             <div className="min-w-0">
                               <span className="text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">Reparacion</span>
                               <div className="mt-1"><CaseRepairBadge item={item} /></div>
@@ -967,6 +1011,13 @@ export const PanelPage = () => {
                   ))}
                 </TableBody>
               </Table>
+              {(casesQuery.data?.totalPages ?? 0) > 1 ? (
+                <div className="mt-4 flex items-center justify-between gap-3">
+                  <Button type="button" variant="outline" onClick={() => setPage((current) => Math.max(current - 1, 0))} disabled={page === 0}>Anterior</Button>
+                  <span className="text-sm text-muted-foreground">Página {page + 1} de {casesQuery.data.totalPages}</span>
+                  <Button type="button" variant="outline" onClick={() => setPage((current) => Math.min(current + 1, casesQuery.data.totalPages - 1))} disabled={page + 1 >= casesQuery.data.totalPages}>Siguiente</Button>
+                </div>
+              ) : null}
           </>
         )}
       </Card>

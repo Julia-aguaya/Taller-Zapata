@@ -58,8 +58,9 @@ export const GestionTramiteEditor = ({ caseId, caseDetail, budget, nroCleas, set
         <DeductibleSection caseId={caseId} caseDetail={caseDetail} />
       ) : null}
 
-      {/* 5. Documentación */}
-       <DocumentsSection caseId={caseId} moduleCode="GESTION_TRAMITE" includeHistorical={false} title="Documentación del trámite" />
+       {/* 5. Adjuntos: los históricos de OPERACION se preservan junto con los nuevos tipos. */}
+        <DocumentsSection caseId={caseId} moduleCode="GESTION_TRAMITE" includeHistorical title="Fotos" fileGroup="photos" showCompleteAction={false} />
+        <DocumentsSection caseId={caseId} moduleCode="GESTION_TRAMITE" includeHistorical title="Documentos" fileGroup="documents" />
 
       {/* 6. Tramitación */}
       <ProcedureSection caseId={caseId} budget={budget} />

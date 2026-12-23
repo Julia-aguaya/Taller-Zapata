@@ -77,6 +77,13 @@ public class BudgetController {
         return budgetService.closeBudget(caseId, request, httpRequest);
     }
 
+    @Operation(summary = "Decidir presupuesto PARTICULAR y pasarlo a cobro pendiente", description = "Registra aceptación o rechazo sobre la versión cerrada del presupuesto. Una aceptación crea una única obligación pendiente; no registra un cobro efectivo.")
+    @PreAuthorize("hasAuthority('presupuesto.crear')")
+    @PostMapping("/cases/{caseId}/budget/decision")
+    public ParticularBudgetDecisionResponse decideParticularBudget(@PathVariable Long caseId, @RequestHeader("Idempotency-Key") String idempotencyKey, @Valid @RequestBody ParticularBudgetDecisionRequest request, HttpServletRequest httpRequest) {
+        return budgetService.decideParticularBudget(caseId, request, idempotencyKey, httpRequest);
+    }
+
     @Operation(summary = "Generar presupuesto y snapshot de comparación")
     @PreAuthorize("hasAuthority('presupuesto.crear')")
     @PostMapping("/cases/{caseId}/budget/generate")
