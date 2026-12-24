@@ -16,6 +16,7 @@ import { DocumentPreviewDialog } from '@/modules/cases/components/document-previ
 
 const VISIBLE_DOCUMENT_CATEGORY_CODES = new Set(['PERSONAL', 'SEGURO', 'VEHICULO', 'OTRO', 'DOCUMENTACION_CLIENTE', 'DOCUMENTACION_TERCEROS']);
 const MAX_RESUMABLE_UPLOAD_SIZE = 512 * 1024 * 1024;
+const isPhoto = (document) => String(document.mimeType || '').startsWith('image/');
 import { Textarea } from '@/shared/ui/textarea';
 import { createCleasOrder } from '@/modules/cases/api/cleas-api';
 
@@ -33,7 +34,7 @@ const requireRelationId = (relationId) => {
   return normalizedId;
 };
 
-export const DocumentsSection = ({ caseId, cleasOrderPicker = false, moduleCode = null, originCode = 'SEED_LOCAL', includeHistorical = false, showCompleteAction = true, title = 'Documentación', categoryCodes = VISIBLE_DOCUMENT_CATEGORY_CODES, collapsible = false, showAllCategories = false, editableMetadata = false, fileGroup = 'all' }) => {
+export const DocumentsSection = ({ caseId, cleasOrderPicker = false, moduleCode = null, originCode = 'SEED_LOCAL', includeHistorical = false, showCompleteAction = true, title = 'Documentación', categoryCodes = VISIBLE_DOCUMENT_CATEGORY_CODES, collapsible = false, showAllCategories = false, editableMetadata = false, fileGroup = 'all', bulkPhotosOnly = false }) => {
   const queryClient = useQueryClient();
   const { session } = useSession();
   const canUploadDocuments = (session?.authorities?.includes('documento.subir') ?? false)
@@ -56,6 +57,7 @@ export const DocumentsSection = ({ caseId, cleasOrderPicker = false, moduleCode 
   const [documentationFeedback, setDocumentationFeedback] = useState('');
   const [expanded, setExpanded] = useState(!collapsible);
   const [previewDocument, setPreviewDocument] = useState(null);
+  const [downloadingAll, setDownloadingAll] = useState(false);
   const invalidateDocumentViews = () => queryClient.invalidateQueries({ queryKey: ['cases', String(caseId), 'documents'] });
   const invalidateCaseViews = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: ['cases'] }),
@@ -85,7 +87,8 @@ export const DocumentsSection = ({ caseId, cleasOrderPicker = false, moduleCode 
     return document.moduleCode === moduleCode || (includeHistorical && document.moduleCode === 'OPERACION');
   });
   const documents = allDocuments.filter((document) => fileGroup === 'all'
-    || (fileGroup === 'photos' ? String(document.mimeType || '').startsWith('image/') : !String(document.mimeType || '').startsWith('image/')));
+    || (fileGroup === 'photos' ? isPhoto(document) : !isPhoto(document)));
+  const bulkDocuments = bulkPhotosOnly ? documents.filter(isPhoto) : documents;
   const categories = categoriesQuery.data?.categories ?? [];
   const visibleCategories = showAllCategories ? categories : categories.filter((category) => categoryCodes.has(category.code));
   const selectedCategory = categories.find((category) => String(category.id) === uploadCategory);
@@ -174,19 +177,29 @@ export const DocumentsSection = ({ caseId, cleasOrderPicker = false, moduleCode 
   };
 
   const downloadAll = async () => {
+    if (bulkDocuments.length === 0 || downloadingAll) return;
     const auth = readStoredAuth();
     const token = auth?.accessToken;
     if (!token) { toast.error('No hay sesión activa.'); return; }
     const params = new URLSearchParams();
-    documents.forEach((document) => params.append('documentId', String(document.documentId)));
-    const res = await fetch(`/api/v1/cases/${caseId}/documents/zip${params.size > 0 ? `?${params}` : ''}`, { headers: { Authorization: `Bearer ${token}` } });
-    if (!res.ok) { toast.error('No se pudo descargar el comprimido.'); return; }
-    const blob = await res.blob();
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `documentos-caso-${caseId}.zip`;
-    a.click();
-    toast.success('Descargando comprimido...');
+    bulkDocuments.forEach((document) => params.append('documentId', String(document.documentId)));
+    setDownloadingAll(true);
+    try {
+      const res = await fetch(`/api/v1/cases/${caseId}/documents/zip?${params}`, { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) throw new Error('No se pudo descargar el comprimido.');
+      const blob = await res.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = bulkPhotosOnly ? `fotos-reparacion-${caseId}.zip` : `documentos-caso-${caseId}.zip`;
+      a.click();
+      toast.success('Descargando comprimido...');
+    } catch {
+      toast.error(bulkPhotosOnly
+        ? 'No se pudo descargar el ZIP con todas las fotos de reparación. Reintentá o descargalas de a una.'
+        : 'No se pudo descargar el comprimido.');
+    } finally {
+      setDownloadingAll(false);
+    }
   };
 
   const documentationStatus = caseQuery.data?.currentDocumentationStateCode === 'COMPLETA' ? 'COMPLETA' : 'INCOMPLETA';
@@ -218,7 +231,7 @@ export const DocumentsSection = ({ caseId, cleasOrderPicker = false, moduleCode 
         </div>
         {expanded ? <div className="flex gap-2">
           {canUploadDocuments ? <Button size="sm" variant="outline" onClick={() => setShowUpload(true)}><Plus className="mr-1.5 h-3.5 w-3.5" />Agregar items</Button> : null}
-          {documents.length > 0 ? <Button size="sm" variant="outline" onClick={downloadAll}><Download className="mr-1.5 h-3.5 w-3.5" />Descargar todo</Button> : null}
+          {bulkDocuments.length > 0 ? <Button size="sm" variant="outline" onClick={downloadAll} disabled={downloadingAll}><Download className="mr-1.5 h-3.5 w-3.5" />{downloadingAll ? 'Preparando ZIP…' : bulkPhotosOnly ? 'Descargar todas' : 'Descargar todo'}</Button> : null}
         </div> : null}
       </div>
 

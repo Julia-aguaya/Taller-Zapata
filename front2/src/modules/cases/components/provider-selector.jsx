@@ -24,7 +24,7 @@ export const ProviderSelector = ({ value, providerId, onChange, placeholder = 'B
   const [selected, setSelected] = useState(null);
   const debouncedSearch = useDebouncedValue(search);
   const providersQuery = useQuery({
-    queryKey: ['providers', 'search', debouncedSearch],
+    queryKey: ['providers', 'active-search', debouncedSearch],
     queryFn: () => searchProviders(debouncedSearch),
     enabled: canSearch && debouncedSearch.length >= 2 && !selected && !providerId,
   });
@@ -61,12 +61,16 @@ export const ProviderSelector = ({ value, providerId, onChange, placeholder = 'B
                 </button>
               ))}
             </div>
-          ) : canSearch && debouncedSearch.length >= 2 && !providersQuery.isFetching ? (
-            <p className="text-xs text-muted-foreground">No encontramos proveedores. Podés cargar el nombre manualmente abajo.</p>
+          ) : providersQuery.isFetching ? (
+            <p role="status" className="text-xs text-muted-foreground">Buscando proveedores…</p>
+          ) : providersQuery.isError ? (
+            <div className="text-xs"><p role="alert" className="text-destructive">No se pudo cargar la lista de proveedores.</p><button type="button" className="underline" onClick={() => providersQuery.refetch()}>Reintentar búsqueda</button></div>
+          ) : canSearch && debouncedSearch.length >= 2 ? (
+            <p className="text-xs text-muted-foreground">No encontramos proveedores.{allowManual ? ' Podés cargar el nombre manualmente abajo.' : ''}</p>
           ) : null}
         </>
       )}
-      {allowManual ? <><Input value={value || ''} onChange={(event) => { setSelected(null); onChange(providerPayload(null, event.target.value)); }} placeholder="O ingresá el proveedor manualmente" disabled={disabled} />
+      {allowManual ? <><Input value={value || ''} onChange={(event) => { setSelected(null); onChange({ providerId: null, snapshot: event.target.value }); }} placeholder="O ingresá el proveedor manualmente" disabled={disabled} />
       <p className="text-xs text-muted-foreground">Seleccionar vincula un proveedor existente. El texto manual queda sólo en esta tramitación y no crea un proveedor.</p></> : null}
     </div>
   );

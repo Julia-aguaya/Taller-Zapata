@@ -5,6 +5,13 @@ import { toast } from 'sonner';
 import { requestJson } from '@/shared/api/http-client';
 import { Button } from '@/shared/ui/button';
 
+const DaysInProcess = ({ value }) => (
+  <div className="min-w-0">
+    <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Días tramitados</p>
+    <p className="mt-1 text-sm font-medium">{value ?? '—'}</p>
+  </div>
+);
+
 export const TramiteSummarySection = ({ caseId, caseTypeCode }) => {
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
@@ -69,7 +76,7 @@ export const TramiteSummarySection = ({ caseId, caseTypeCode }) => {
   if (caseTypeCode === 'GRANIZO') {
     return (
       <div className="rounded-2xl border border-border/70 bg-card p-4">
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="grid gap-3 md:grid-cols-3">
           <div className="min-w-0">
             <label htmlFor="granizo-incident-date" className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Fecha del hecho</label>
             <input id="granizo-incident-date" type="date" value={editIncidentDate || incident?.incidentDate || ''} required disabled={!editing} onChange={(event) => setEditIncidentDate(event.target.value)} className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm disabled:cursor-not-allowed disabled:bg-muted/60" />
@@ -78,6 +85,7 @@ export const TramiteSummarySection = ({ caseId, caseTypeCode }) => {
             <label htmlFor="granizo-prescription-date" className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Prescripción</label>
             <input id="granizo-prescription-date" type="date" value={incident?.prescriptionDate ?? ''} readOnly className="h-10 w-full cursor-not-allowed rounded-xl border border-input bg-muted/60 px-3 text-sm text-muted-foreground" />
           </div>
+          <DaysInProcess value={incident?.daysInProcess} />
         </div>
         <div className="mt-3 flex justify-end gap-2">
           {editing ? <><Button size="sm" variant="outline" onClick={() => setEditing(false)}>Cancelar</Button><Button size="sm" onClick={() => mutation.mutate()} disabled={mutation.isPending}><Save className="mr-1.5 h-3.5 w-3.5" />Guardar fecha</Button></> : <Button size="sm" variant="outline" onClick={startEditing}><Edit2 className="mr-1.5 h-3.5 w-3.5" />Editar fecha</Button>}
@@ -139,11 +147,7 @@ export const TramiteSummarySection = ({ caseId, caseTypeCode }) => {
           )}
         </div>
 
-        {/* Días tramitando — read-only */}
-        <div className="min-w-0">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Días tramitando</p>
-          <p className="mt-1 text-sm font-medium">{incident?.daysInProcess != null ? incident.daysInProcess : '—'}</p>
-        </div>
+        <DaysInProcess value={incident?.daysInProcess} />
       </div>
     </div>
   );

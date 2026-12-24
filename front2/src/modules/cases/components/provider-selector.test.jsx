@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockSearchProviders = vi.fn();
@@ -56,5 +57,18 @@ describe('providerPayload', () => {
 
     expect(screen.getByText(/Seleccionar vincula un proveedor existente/i)).toBeInTheDocument();
     expect(screen.getByText(/no crea un proveedor/i)).toBeInTheDocument();
+  });
+
+  it('does not trim away the space while typing a manual provider name', async () => {
+    const user = userEvent.setup();
+    const client = new QueryClient();
+    const ControlledSelector = () => {
+      const [value, setValue] = useState('');
+      return <ProviderSelector value={value} canSearch={false} onChange={({ snapshot }) => setValue(snapshot)} />;
+    };
+    render(<QueryClientProvider client={client}><ControlledSelector /></QueryClientProvider>);
+    const input = screen.getByPlaceholderText(/proveedor manualmente/i);
+    await user.type(input, 'Repuestos del Sur');
+    expect(input).toHaveValue('Repuestos del Sur');
   });
 });

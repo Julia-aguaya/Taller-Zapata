@@ -60,6 +60,7 @@ public class TestDatabaseCleaner {
             "legal_gastos",
             "legal_novedades",
             "caso_legal",
+            "caso_terceros_abogado_siniestro",
             "caso_terceros",
             "cleas_financial_plans",
             "caso_cleas",

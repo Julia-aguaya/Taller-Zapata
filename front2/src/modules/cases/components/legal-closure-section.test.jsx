@@ -1,18 +1,43 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { LegalClosureSection } from './legal-closure-section';
 
 const fetchMock = vi.fn();
+const createRecoverable = vi.hoisted(() => vi.fn());
+let savedRubros = [];
 let closingDocumentsProps;
 vi.stubGlobal('fetch', fetchMock);
 vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:expenses'), revokeObjectURL: vi.fn() });
-vi.mock('@tanstack/react-query', () => ({ useQuery: ({ queryKey }) => ({ data: queryKey.at(-1) === 'legal-expenses' ? [{ id: 1, concept: 'Tasa', amount: 100, expenseDate: '2026-03-01', paidByCode: 'CLIENTE' }] : [] }), useMutation: ({ mutationFn, onSuccess }) => ({ isPending: false, mutate: async (value) => onSuccess?.(await mutationFn(value)) }), useQueryClient: () => ({ invalidateQueries: vi.fn() }) }));
-vi.mock('@/modules/cases/api/third-party-api', () => ({ createLegalExpense: vi.fn(), createLegalRecoverable: vi.fn(), deleteLegalExpense: vi.fn(), deleteLegalRecoverable: vi.fn(), getLegalExpenses: vi.fn(), getLegalExpensesExportUrl: () => '/cases/42/legal-expenses/export', getLegalRecoverables: vi.fn(), saveLegalCase: vi.fn(), updateLegalExpense: vi.fn(), updateLegalRecoverable: vi.fn() }));
+vi.mock('@tanstack/react-query', () => ({ useQuery: ({ queryKey }) => ({ data: queryKey.at(-1) === 'legal-expenses' ? [{ id: 1, concept: 'Tasa', amount: 100, expenseDate: '2026-03-01', paidByCode: 'CLIENTE' }] : savedRubros }), useMutation: ({ mutationFn, onSuccess }) => ({ isPending: false, mutate: async (value) => onSuccess?.(await mutationFn(value)) }), useQueryClient: () => ({ invalidateQueries: vi.fn(), setQueryData: vi.fn() }) }));
+vi.mock('@/modules/cases/api/third-party-api', () => ({ createLegalExpense: vi.fn(), createLegalRecoverable: createRecoverable, deleteLegalExpense: vi.fn(), deleteLegalRecoverable: vi.fn(), getLegalExpenses: vi.fn(), getLegalExpensesExportUrl: () => '/cases/42/legal-expenses/export', getLegalRecoverables: vi.fn(), saveLegalCase: vi.fn(), updateLegalExpense: vi.fn(), updateLegalRecoverable: vi.fn() }));
 vi.mock('@/modules/cases/components/documents-section', () => ({ DocumentsSection: (props) => { closingDocumentsProps = props; return <div>Documentación de cierre</div>; } }));
 vi.mock('@/shared/auth/session-storage', () => ({ readStoredAuth: () => ({ accessToken: 'token-test' }) }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 describe('LegalClosureSection', () => {
+  it('saves a valid rubro and shows both the old and new rows after reopening', async () => {
+    savedRubros = [{ id: 9, concept: 'Franquicia anterior', amount: 500 }];
+    createRecoverable.mockImplementationOnce(async (_, payload) => {
+      const saved = { id: 10, ...payload };
+      savedRubros = [...savedRubros, saved];
+      return saved;
+    });
+    const open = () => render(<LegalClosureSection caseId={42} legal={{ closedByCode: 'PENDIENTE' }} />);
+    const first = open();
+    fireEvent.click(screen.getByRole('button', { name: 'Agregar rubro' }));
+    const dialog = screen.getByRole('dialog', { name: 'Agregar rubro' });
+    fireEvent.change(within(dialog).getByLabelText('Concepto de rubro'), { target: { value: ' Traslado ' } });
+    fireEvent.change(within(dialog).getByLabelText('Monto de rubro'), { target: { value: '125.50' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Agregar rubro' }));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(createRecoverable).toHaveBeenCalledWith(42, expect.objectContaining({ concept: 'Traslado', amount: 125.50 }));
+    first.unmount();
+    open();
+    expect(screen.getByText('Franquicia anterior')).toBeInTheDocument();
+    expect(screen.getByText('Traslado')).toBeInTheDocument();
+    savedRubros = [];
+  });
+
   it('downloads the current case expense export with the stored JWT', async () => {
     fetchMock.mockResolvedValue({ ok: true, blob: vi.fn().mockResolvedValue(new Blob(['xlsx'])) });
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});

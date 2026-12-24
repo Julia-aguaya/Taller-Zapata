@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarPlus2, CarFront, Clock, Download, Flag, ImagePlus, Lock, PackagePlus, Pencil, Save, Trash2 } from 'lucide-react';
+import { CalendarPlus2, CarFront, Clock, Download, Flag, ImagePlus, Lock, PackagePlus, Pencil, Printer, Save, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { createRepairAppointment, createVehicleIntake, createVehicleOutcome, deleteRepairAppointment, getOperationCatalogs, listRepairAppointments, listVehicleIntakes, listVehicleOutcomes, updateRepairAppointment, updateVehicleIntake } from '@/modules/cases/api/operations-api';
-import { createRepairPartReceipt, deleteRepairPartReceipt, downloadRepairPartLabel, getPartsCatalogs, listRepairParts, resolvePartReconciliationWarning, updateRepairPart, updateRepairPartReceipt } from '@/modules/cases/api/parts-api';
+import { createRepairPartReceipt, deleteCasePart, deleteRepairPartReceipt, downloadRepairPartLabel, getPartsCatalogs, listRepairParts, resolvePartReconciliationWarning, updateRepairPart, updateRepairPartReceipt } from '@/modules/cases/api/parts-api';
 import { requestJson } from '@/shared/api/http-client';
 import { useSession } from '@/modules/auth/providers/session-provider';
 import { hasGlobalAdminScope } from '@/modules/auth/lib/global-admin-scope';
@@ -14,6 +14,7 @@ import { Textarea } from '@/shared/ui/textarea';
 import { ProviderSelector } from '@/modules/cases/components/provider-selector';
 import { ProviderCreateDialog } from '@/modules/cases/components/provider-create-dialog';
 import { DocumentsSection } from '@/modules/cases/components/documents-section';
+import { formatVehicleOutcome } from '@/modules/cases/lib/format-vehicle-outcome';
 import { uploadFileResumably } from '@/modules/cases/api/resumable-file-upload-api';
 import { Dialog } from '@/shared/ui/dialog';
 import { getThirdParty } from '@/modules/cases/api/third-party-api';
@@ -312,8 +313,9 @@ export const RepairEditorPanel = ({ caseId, caseDetail, latestAppointment, lates
   const purchasedByCodeOptions = useMemo(
     () => (partsCatalogsQuery.data?.purchasedByCodes ?? [
       { code: 'TALLER', name: 'Taller' },
-      { code: 'CIA', name: 'Cía.' },
+      { code: 'COMPANIA', name: 'Compañía' },
       { code: 'CLIENTE', name: 'Cliente' },
+      { code: 'TERCERO', name: 'Tercero' },
     ]).map((item) => ({ value: item.code, label: item.name })),
     [partsCatalogsQuery.data?.purchasedByCodes],
   );
@@ -333,6 +335,7 @@ export const RepairEditorPanel = ({ caseId, caseDetail, latestAppointment, lates
   );
   const isInsuranceRepair = ['TODO_RIESGO', 'GRANIZO', 'CLEAS'].includes(caseDetail?.caseTypeCode);
   const isThirdPartyWorkshop = caseDetail?.caseTypeCode === 'RECLAMO_TERCEROS';
+  const showPurchaseCosts = isThirdPartyWorkshop || caseDetail?.caseTypeCode === 'RECLAMO_TERCEROS_ABOGADO';
   const partsProvidedByWorkshop = !isThirdPartyWorkshop || thirdPartyQuery.data?.partsProvisionModeCode === 'TALLER';
   const supportsNoRepair = Boolean(caseDetail?.caseTypeCode);
   const canManageExceptionalRepair = hasGlobalAdminScope(session);
@@ -366,6 +369,9 @@ export const RepairEditorPanel = ({ caseId, caseDetail, latestAppointment, lates
   const [draftParts, setDraftParts] = useState([]);
   const [providerAssignment, setProviderAssignment] = useState(null);
   const [providerCreateOpen, setProviderCreateOpen] = useState(false);
+  const [partToDelete, setPartToDelete] = useState(null);
+  const [labelsUrl, setLabelsUrl] = useState(null);
+  const [preparingLabels, setPreparingLabels] = useState(false);
   const [saving, setSaving] = useState(false);
   const [subTab, setSubTab] = useState('repuestos');
   const [warningToResolve, setWarningToResolve] = useState(null);
@@ -387,6 +393,42 @@ export const RepairEditorPanel = ({ caseId, caseDetail, latestAppointment, lates
       toast.error(`No pude generar la etiqueta. Los datos del repuesto no se modificaron.${error.message ? ` ${error.message}` : ''}`);
     }
   };
+
+  useEffect(() => () => { if (labelsUrl) URL.revokeObjectURL(labelsUrl); }, [labelsUrl]);
+
+  const printAllLabels = async () => {
+    if (!parts.length || preparingLabels) return;
+    const preview = window.open('', '_blank');
+    if (preview) {
+      preview.opener = null;
+      preview.document.body.textContent = 'Preparando etiquetas…';
+    }
+    setPreparingLabels(true);
+    setLabelsUrl(null);
+    try {
+      const { combineRepairLabels } = await import('@/modules/cases/lib/combine-repair-labels');
+      const pdf = await combineRepairLabels(parts, (partId) => downloadRepairPartLabel(caseId, partId));
+      const url = URL.createObjectURL(pdf);
+      setLabelsUrl(url);
+      if (preview && !preview.closed) preview.location.replace(url);
+    } catch (error) {
+      preview?.close();
+      toast.error(error.message || 'No pude preparar las etiquetas.');
+    } finally {
+      setPreparingLabels(false);
+    }
+  };
+
+  const deletePartMutation = useMutation({
+    mutationFn: (partId) => deleteCasePart(caseId, partId),
+    onSuccess: async (_, partId) => {
+      queryClient.setQueryData(['cases', String(caseId), 'parts'], (current) => current?.filter((part) => part.id !== partId));
+      setDraftParts((current) => current.filter((part) => part.id !== partId));
+      setPartToDelete(null);
+      await refreshWorkspace('Repuesto eliminado.');
+    },
+  });
+  const canDeletePart = (part) => part.sourceType === 'MANUAL' && session?.authorities?.includes('presupuesto.crear');
 
   const resolveWarningMutation = useMutation({
     mutationFn: ({ partId, warningId, resolution }) => resolvePartReconciliationWarning(caseId, partId, warningId, resolution),
@@ -427,7 +469,6 @@ export const RepairEditorPanel = ({ caseId, caseDetail, latestAppointment, lates
   const hasIntakeFor = (appointmentId) => intakes.some((i) => i.appointmentId === appointmentId);
   const intakeForAppointment = (appointmentId) => intakes.find((i) => i.appointmentId === appointmentId);
   const outcomes = outcomesQuery.data ?? [];
-  const hasOutcomeFor = (intakeId) => outcomes.some((o) => o.intakeId === intakeId);
   const appointmentById = useMemo(() => {
     const map = {};
     appointments.forEach((a) => { map[a.id] = a; });
@@ -472,7 +513,7 @@ export const RepairEditorPanel = ({ caseId, caseDetail, latestAppointment, lates
               providerId: draft.providerId || null,
               authorizationCode: draft.authorizationCode || null,
               statusCode: draft.statusCode || original.statusCode,
-              purchasedByCode: draft.purchasedByCode || original.purchasedByCode,
+              purchasedByCode: draft.purchasedByCode || null,
               paymentStatusCode: draft.paymentStatusCode || original.paymentStatusCode || null,
               receivedDate: original.receivedDate || null,
               used: Boolean(original.used),
@@ -605,6 +646,7 @@ export const RepairEditorPanel = ({ caseId, caseDetail, latestAppointment, lates
             </Button>
           ) : null}
           {supportsUrgentRepair && canManageExceptionalRepair ? <Button variant="outline" size="sm" onClick={() => setUrgentRepairDialog(true)}>Reparado urgente</Button> : null}
+          {parts.length ? <Button type="button" variant="outline" size="sm" disabled={preparingLabels} onClick={printAllLabels}><Printer className="mr-1.5 h-4 w-4" />{preparingLabels ? 'Preparando etiquetas…' : 'Imprimir todas'}</Button> : null}
           {editMode && partsProvidedByWorkshop ? (
             <div className="ml-auto flex gap-2">
               <Button variant="outline" size="sm" onClick={cancelEdit}>Cancelar</Button>
@@ -616,6 +658,13 @@ export const RepairEditorPanel = ({ caseId, caseDetail, latestAppointment, lates
             </div>
           ) : null}
         </div>
+        {labelsUrl ? <p role="status" className="mb-3 text-sm">Etiquetas listas. Imprimilas desde el visor o <a className="underline" href={labelsUrl} download={`etiquetas-${caseDetail?.folderCode || caseId}.pdf`}>descargá el PDF</a>.</p> : null}
+        {showPurchaseCosts ? (
+          <div className="mb-4 rounded-xl border border-border/60 bg-muted/30 p-3 text-sm">
+            <p className="font-medium">Total gastado en repuestos: No disponible</p>
+            <p className="mt-1 text-muted-foreground">El sistema no informa importes reales de compra. Las cotizaciones y los valores presupuestados no cuentan como gasto.</p>
+          </div>
+        ) : null}
         {openWarnings.length > 0 ? <section className="mb-4 rounded-2xl border border-amber-400 bg-amber-50 p-4 text-amber-950 dark:bg-amber-950 dark:text-amber-50" aria-labelledby="reconciliation-warnings-heading" role="alert"><h5 id="reconciliation-warnings-heading" className="font-semibold">Requiere resolución manual</h5><p className="mt-1 text-sm">La fuente canónica dejó de ser REEMPLAZAR o fue removida. Estos repuestos tienen actividad y no se modificaron ni eliminaron.</p><div className="mt-3 space-y-2">{openWarnings.map((warning) => <div key={warning.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-background/60 p-3 text-sm"><span><strong>{warning.part.description}</strong>: {warning.reason}</span><Button size="sm" variant="outline" onClick={() => setWarningToResolve(warning)}>Resolver manualmente</Button></div>)}</div></section> : null}
         {displayParts.length === 0 ? (
           <p className="rounded-2xl border border-dashed border-border/70 py-6 text-center text-sm text-muted-foreground">
@@ -631,7 +680,8 @@ export const RepairEditorPanel = ({ caseId, caseDetail, latestAppointment, lates
                   <th className="px-3 py-3 text-left">Pedido / recibido</th>
                   <th className="px-3 py-3 text-left">Estado operativo</th>
                   <th className="px-3 py-3 text-left">Recepción física</th>
-                  <th className="px-3 py-3 text-left">Compra</th>
+                  <th className="px-3 py-3 text-left">Compra del repuesto</th>
+                  {showPurchaseCosts ? <th className="px-3 py-3 text-left">Importe real de compra</th> : null}
                   <th className="px-3 py-3 text-left">Pago</th>
                    {isInsuranceRepair ? <th className="px-3 py-3 text-left">Autorización</th> : null}
                   <th className="px-3 py-3 w-10"></th>
@@ -696,14 +746,16 @@ export const RepairEditorPanel = ({ caseId, caseDetail, latestAppointment, lates
                     </td>
                     <td className="px-3 py-3">
                       {editMode ? (
-                        <select className="h-9 w-full min-w-[100px] rounded-xl border border-input bg-background px-3 text-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20" value={part.purchasedByCode || ''} onChange={(e) => updateDraftField(part._tempId || part.id, 'purchasedByCode', e.target.value)}>
-                          <option value="">—</option>
-                          {purchasedByCodeOptions.map((opt) => (<option key={opt.value} value={opt.value}>{opt.label}</option>))}
+                        <select aria-label={`Compra de ${part.description || part.id}`} className="h-9 w-full min-w-[155px] rounded-xl border border-input bg-background px-3 text-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20" value={part.purchasedByCode || ''} onChange={(e) => updateDraftField(part._tempId || part.id, 'purchasedByCode', e.target.value || null)}>
+                          <option value="">Sin compra registrada</option>
+                          {part.purchasedByCode && !purchasedByCodeOptions.some((option) => option.value === part.purchasedByCode) ? <option value={part.purchasedByCode}>Compra: {part.purchasedByCode}</option> : null}
+                          {purchasedByCodeOptions.map((opt) => (<option key={opt.value} value={opt.value}>Compra: {opt.label}</option>))}
                         </select>
                       ) : (
-                        <span className="inline-flex items-center rounded-full border border-border/60 bg-muted/50 px-2.5 py-0.5 text-xs font-medium">{purchasedByCodeOptions.find(o => o.value === part.purchasedByCode)?.label || part.purchasedByCode || '—'}</span>
+                        <span className="inline-flex items-center rounded-full border border-border/60 bg-muted/50 px-2.5 py-0.5 text-xs font-medium">{part.purchasedByCode ? `Compra: ${purchasedByCodeOptions.find(o => o.value === part.purchasedByCode)?.label || part.purchasedByCode}` : 'Sin compra registrada'}</span>
                       )}
                     </td>
+                    {showPurchaseCosts ? <td className="px-3 py-3 text-muted-foreground">Sin importe</td> : null}
                     <td className="px-3 py-3">
                       {editMode ? (
                         <select className="h-9 w-full min-w-[110px] rounded-xl border border-input bg-background px-3 text-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20" value={part.paymentStatusCode || ''} onChange={(e) => updateDraftField(part._tempId || part.id, 'paymentStatusCode', e.target.value)}>
@@ -735,6 +787,7 @@ export const RepairEditorPanel = ({ caseId, caseDetail, latestAppointment, lates
                       <Button type="button" variant="outline" size="sm" aria-label={`Descargar etiqueta ${part.description || part.id}`} onClick={() => downloadLabel(part)}>
                         <Download className="mr-1.5 h-4 w-4" />Etiqueta
                       </Button>
+                      {canDeletePart(part) ? <Button type="button" variant="ghost" size="sm" aria-label={`Eliminar repuesto ${part.description || part.id}`} disabled={saving} onClick={() => { deletePartMutation.reset(); setPartToDelete(part); }}><Trash2 className="h-4 w-4 text-destructive" /></Button> : null}
                        {partsProvidedByWorkshop && !hasRejectedAuthorization(part) ? <Button type="button" variant="outline" size="sm" aria-label={`Agregar recepción ${part.description || part.id}`} onClick={() => { setReceiptDialog({ part, receipt: null }); setReceiptForm(createReceiptForm()); }}>Registrar recepción</Button> : null}
                        {hasRejectedAuthorization(part) ? <span className="block max-w-36 text-xs text-destructive">No se puede registrar recepción: autorización rechazada.</span> : null}
                     </td>
@@ -744,6 +797,13 @@ export const RepairEditorPanel = ({ caseId, caseDetail, latestAppointment, lates
             </table>
           </div>
         )}
+        <Dialog open={Boolean(partToDelete)} onClose={() => { if (!deletePartMutation.isPending) setPartToDelete(null); }} title="Eliminar repuesto" description={`Se eliminará ${partToDelete?.description || 'el repuesto manual'} de esta carpeta${partToDelete?.receipts?.length ? ' junto con sus recepciones registradas' : ''}.`}>
+          {deletePartMutation.isError ? <p role="alert" className="mb-3 text-sm text-destructive">{deletePartMutation.error.message}</p> : null}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" disabled={deletePartMutation.isPending} onClick={() => setPartToDelete(null)}>Cancelar</Button>
+            <Button type="button" variant="destructive" disabled={deletePartMutation.isPending} onClick={() => deletePartMutation.mutate(partToDelete.id)}>{deletePartMutation.isPending ? 'Eliminando…' : 'Eliminar repuesto'}</Button>
+          </div>
+        </Dialog>
         {noRepairDialog ? (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={() => setNoRepairDialog(null)}>
             <div className="w-full max-w-sm rounded-3xl border border-border bg-card p-6 shadow-haze" onClick={(event) => event.stopPropagation()}>
@@ -776,13 +836,13 @@ export const RepairEditorPanel = ({ caseId, caseDetail, latestAppointment, lates
             <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={() => setReceiptDialog(null)} disabled={receiptMutation.isPending}>Cancelar</Button><Button type="submit" disabled={receiptMutation.isPending}>{receiptMutation.isPending ? 'Guardando...' : 'Guardar recepción'}</Button></div>
           </form>
         </Dialog>
-        <Dialog open={Boolean(providerAssignment)} onClose={() => setProviderAssignment(null)} title="Asignar proveedor" description="Buscá un proveedor existente o ingresá un nombre manual para este repuesto.">
+        <Dialog open={Boolean(providerAssignment) && !providerCreateOpen} onClose={() => setProviderAssignment(null)} title="Asignar proveedor" description="Buscá un proveedor existente o ingresá un nombre manual para este repuesto.">
           <div className="space-y-4">
             <ProviderSelector value={providerAssignment?.finalSupplier || ''} providerId={providerAssignment?.providerId || null} onChange={({ providerId, snapshot }) => setProviderAssignment((current) => ({ ...current, providerId, finalSupplier: snapshot || '' }))} />
             <div className="flex justify-end gap-2">
               {session?.authorities?.includes('proveedor.gestionar') ? <Button type="button" variant="outline" onClick={() => setProviderCreateOpen(true)}>Crear global</Button> : null}
               <Button type="button" variant="outline" onClick={() => setProviderAssignment(null)}>Cancelar</Button>
-              <Button type="button" onClick={() => { updateDraftField(providerAssignment.partId, 'providerId', providerAssignment.providerId); updateDraftField(providerAssignment.partId, 'finalSupplier', providerAssignment.finalSupplier); setProviderAssignment(null); }}>Asignar</Button>
+              <Button type="button" onClick={() => { updateDraftField(providerAssignment.partId, 'providerId', providerAssignment.providerId); updateDraftField(providerAssignment.partId, 'finalSupplier', providerAssignment.finalSupplier.trim()); setProviderAssignment(null); }}>Asignar</Button>
             </div>
           </div>
         </Dialog>
@@ -964,6 +1024,7 @@ export const RepairEditorPanel = ({ caseId, caseDetail, latestAppointment, lates
                 <tr className="border-b border-border/60 text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
                   <th className="px-3 py-3 text-left">Fecha ingreso</th>
                   <th className="px-3 py-3 text-left">Salida est.</th>
+                  <th className="px-3 py-3 text-left">Salida efectiva</th>
                   <th className="px-3 py-3 text-center">Km</th>
                   <th className="px-3 py-3 text-left">Observaciones</th>
                   <th className="px-3 py-3 text-right"></th>
@@ -971,23 +1032,24 @@ export const RepairEditorPanel = ({ caseId, caseDetail, latestAppointment, lates
               </thead>
               <tbody>
                 {intakes.map((i) => {
-                   const alreadyOutcome = hasOutcomeFor(i.id);
+                   const outcome = outcomes.find((item) => item.intakeId === i.id);
                    const intakeAppointment = appointmentById[i.appointmentId];
                    const hasObservation = Boolean(i.observationDetail?.trim());
                    const isCanceled = intakeAppointment?.statusCode === 'CANCELADO';
                   return (
                     <tr key={i.id} className={`border-b border-border/40 transition-colors ${isCanceled ? 'opacity-50 hover:bg-muted/20' : 'hover:bg-muted/30'}`}>
                       <td className="px-3 py-3 font-medium">{i.intakeAt?.slice(0, 16).replace('T', ' ')}</td>
-                      <td className="px-3 py-3 text-muted-foreground">{i.estimatedExitDate || '—'}</td>
+                      <td className="px-3 py-3 text-muted-foreground">{i.estimatedExitDate || '-'}</td>
+                      <td className="px-3 py-3">{outcomesQuery.isPending ? 'Cargando…' : outcomesQuery.isError ? 'No se pudo consultar' : formatVehicleOutcome(outcome?.outcomeAt)}</td>
                       <td className="px-3 py-3 text-center">{i.mileage ?? '—'}</td>
                        <td className="px-3 py-3">{hasObservation ? <p className="max-w-xs whitespace-pre-wrap text-xs text-muted-foreground">{i.observationDetail}</p> : <span className="text-muted-foreground text-xs">—</span>}</td>
                       <td className="px-3 py-3 text-right">
                         {isCanceled ? (
                           <span className="text-xs text-red-500 dark:text-red-400 font-medium">Cancelado</span>
-                        ) : alreadyOutcome ? (
+                        ) : outcome ? (
                           <span className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">Egresado</span>
                         ) : (
-                          <Button size="sm" variant="outline" onClick={() => { setEgresoModal(i); setEgresoForm({ outcomeAt: new Date().toISOString().slice(0, 16), definitive: 'SI', shouldReenter: 'NO', expectedReentryDate: '', estimatedReentryDays: '0', reentryStatusCode: '', repairedPhotosUploaded: 'NO', notes: '' }); setOutcomeFiles([]); setPendingOutcome(null); pendingOutcomeIdRef.current = null; pendingOutcomeRef.current = null; outcomeFileUpload.clear(); }}>Egresar</Button>
+                          <Button size="sm" variant="outline" disabled={!outcomesQuery.isSuccess} onClick={() => { setEgresoModal(i); setEgresoForm({ outcomeAt: new Date().toISOString().slice(0, 16), definitive: 'SI', shouldReenter: 'NO', expectedReentryDate: '', estimatedReentryDays: '0', reentryStatusCode: '', repairedPhotosUploaded: 'NO', notes: '' }); setOutcomeFiles([]); setPendingOutcome(null); pendingOutcomeIdRef.current = null; pendingOutcomeRef.current = null; outcomeFileUpload.clear(); }}>Egresar</Button>
                         )}
                       </td>
                     </tr>
@@ -1014,7 +1076,7 @@ export const RepairEditorPanel = ({ caseId, caseDetail, latestAppointment, lates
             </div>
           </div>
         ) : null}
-        <DocumentsSection caseId={caseId} moduleCode="EGRESO_DEFINITIVO" includeHistorical={false} showCompleteAction={false} title="Documentación del egreso definitivo" />
+        <DocumentsSection caseId={caseId} moduleCode="EGRESO_DEFINITIVO" includeHistorical={false} showCompleteAction={false} title="Documentación del egreso definitivo" bulkPhotosOnly />
       </div>
       ) : null}
 

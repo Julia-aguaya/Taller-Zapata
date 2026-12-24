@@ -21,11 +21,13 @@ const IncidentDetails = ({ form, set }) => <div className="mt-4 grid gap-3 md:gr
   <Field label="Modelo"><Input value={form.thirdPartyModel} onChange={(event) => set('thirdPartyModel', event.target.value)} /></Field>
   <Field label="Conductor/a vehículo tercero"><Input value={form.driverName} onChange={(event) => set('driverName', event.target.value)} /></Field>
   <Field label="DNI"><Input value={form.driverDni} onChange={(event) => set('driverDni', event.target.value)} /></Field>
-  <Field label="Domicilio"><Input value={form.driverAddress} onChange={(event) => set('driverAddress', event.target.value)} /></Field>
   <Field label="Es titular"><select aria-label="Es titular" value={form.driverIsOwner} onChange={(event) => set('driverIsOwner', event.target.value)} className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm"><option value="">Seleccionar…</option><option value="SI">Sí</option><option value="NO">No</option></select></Field>
-  <Field label="Titular vehículo tercero"><Input value={form.ownerName} onChange={(event) => set('ownerName', event.target.value)} /></Field>
-  <Field label="DNI"><Input value={form.ownerDni} onChange={(event) => set('ownerDni', event.target.value)} /></Field>
-  <Field label="Domicilio"><Input value={form.ownerAddress} onChange={(event) => set('ownerAddress', event.target.value)} /></Field>
+  {form.driverIsOwner === 'NO' ? <>
+    <Field label="Domicilio del conductor"><Input value={form.driverAddress} onChange={(event) => set('driverAddress', event.target.value)} /></Field>
+    <Field label="Titular vehículo tercero"><Input value={form.ownerName} onChange={(event) => set('ownerName', event.target.value)} /></Field>
+    <Field label="DNI del titular"><Input value={form.ownerDni} onChange={(event) => set('ownerDni', event.target.value)} /></Field>
+    <Field label="Domicilio del titular"><Input value={form.ownerAddress} onChange={(event) => set('ownerAddress', event.target.value)} /></Field>
+  </> : null}
   <Field label="Porcentaje titularidad"><Input type="number" min="0" max="100" value={form.ownershipPercentage} onChange={(event) => set('ownershipPercentage', event.target.value)} /></Field>
 </div>;
 
@@ -45,13 +47,26 @@ export const LawyerThirdPartyIncidentSection = ({ caseId }) => {
 
   const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
   const vehicleId = workshop.data?.thirdPartyVehicleId ?? null;
-  const additionalOwners = (people.data ?? []).filter((person) => person.caseRoleCode === 'TITULAR' && person.vehicleId === vehicleId);
+  const additionalOwners = vehicleId == null ? [] : (people.data ?? []).filter((person) => person.caseRoleCode === 'TITULAR' && person.vehicleId === vehicleId);
   const recordedPercentage = Number(form.ownershipPercentage) || 0;
   const remaining = Math.max(0, 100 - recordedPercentage - additionalOwners.reduce((total, owner) => total + Number(owner.registryOwnershipPercentage || 0), 0));
   const save = useMutation({
     mutationFn: async () => {
       await requestJson(`/cases/${caseId}/incident`, { method: 'PUT', body: JSON.stringify({ incidentDate: form.incidentDate || null, location: form.location || null, incidentTime: form.incidentTime || null, dynamics: form.dynamics || null, observations: form.observations || null, prescriptionDate: incident.data?.prescriptionDate ?? null }) });
-      await saveLawyerThirdPartyIncident(caseId, { thirdPartyPlate: form.thirdPartyPlate || null, thirdPartyMake: form.thirdPartyMake || null, thirdPartyModel: form.thirdPartyModel || null, driverName: form.driverName || null, driverDni: form.driverDni || null, driverAddress: form.driverAddress || null, driverIsOwner: form.driverIsOwner === '' ? null : form.driverIsOwner === 'SI', ownerName: form.ownerName || null, ownerDni: form.ownerDni || null, ownerAddress: form.ownerAddress || null, ownershipPercentage: form.ownershipPercentage === '' ? null : Number(form.ownershipPercentage) });
+      const driverIsOwner = form.driverIsOwner === '' ? null : form.driverIsOwner === 'SI';
+      await saveLawyerThirdPartyIncident(caseId, {
+        thirdPartyPlate: form.thirdPartyPlate || null,
+        thirdPartyMake: form.thirdPartyMake || null,
+        thirdPartyModel: form.thirdPartyModel || null,
+        driverName: form.driverName || null,
+        driverDni: form.driverDni || null,
+        driverAddress: driverIsOwner ? null : form.driverAddress || null,
+        driverIsOwner,
+        ownerName: driverIsOwner ? null : form.ownerName || null,
+        ownerDni: driverIsOwner ? null : form.ownerDni || null,
+        ownerAddress: driverIsOwner ? null : form.ownerAddress || null,
+        ownershipPercentage: form.ownershipPercentage === '' ? null : Number(form.ownershipPercentage),
+      });
       let savedVehicleId = vehicleId;
       if (!savedVehicleId && form.thirdPartyPlate.trim()) savedVehicleId = (await createVehicle({ brandId: null, modelId: null, brandText: form.thirdPartyMake || null, modelText: form.thirdPartyModel || null, plate: form.thirdPartyPlate.trim(), year: null, vehicleTypeCode: 'SEDAN', usageCode: 'PARTICULAR', color: null, paintCode: null, chasis: null, motor: null, transmissionCode: null, mileage: null, observaciones: null, activo: true })).id;
       if (savedVehicleId !== vehicleId) await saveThirdPartyWorkshop(caseId, { thirdPartyCompanyId: workshop.data?.thirdPartyCompanyId ?? null, claimReference: workshop.data?.claimReference ?? null, thirdPartyVehicleId: savedVehicleId, driverPersonId: workshop.data?.driverPersonId ?? null, processorPersonId: workshop.data?.processor?.personId ?? null, newProcessor: null, inspectorPersonId: workshop.data?.inspector?.personId ?? null, newInspector: null });
@@ -61,11 +76,12 @@ export const LawyerThirdPartyIncidentSection = ({ caseId }) => {
   });
 
   return <section className="rounded-3xl border border-border/70 bg-card p-5">
-    <div className="flex items-center justify-between"><div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-primary/10 text-primary"><ShieldAlert className="h-5 w-5" /></div><h4 className="text-sm font-semibold">Datos del siniestro</h4></div><Button size="sm" onClick={() => save.mutate()} disabled={save.isPending}><Save className="mr-1.5 h-3.5 w-3.5" />Guardar</Button></div>
+    <div className="flex items-center justify-between"><div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-primary/10 text-primary"><ShieldAlert className="h-5 w-5" /></div><h4 className="text-sm font-semibold">Datos del siniestro</h4></div><Button size="sm" onClick={() => save.mutate()} disabled={save.isPending || incident.isLoading || lawyer.isLoading || workshop.isLoading}><Save className="mr-1.5 h-3.5 w-3.5" />Guardar</Button></div>
+    {save.isError ? <p role="alert" className="mt-3 text-sm text-destructive">{save.error.message || 'No se pudo guardar el siniestro.'}</p> : null}
     <IncidentDetails form={form} set={set} />
     <div className="mt-4 border-t border-border/60 pt-4">
       <p className="text-sm font-medium">Titulares adicionales</p>
-      {vehicleId && remaining > 0 ? <div className="mt-3 flex items-center justify-between gap-3 rounded-xl bg-muted/40 p-3"><p className="text-xs text-muted-foreground">Titularidad restante: {remaining}%.</p><Button type="button" size="sm" onClick={() => setOwnerDialogOpen(true)}><Plus className="mr-1 h-3.5 w-3.5" />Agregar otro titular</Button></div> : <p className="mt-2 text-sm text-muted-foreground">Guardá primero un dominio y, si corresponde, una titularidad menor al 100% para agregar más titulares.</p>}
+      {vehicleId && remaining > 0 ? <div className="mt-3 flex items-center justify-between gap-3 rounded-xl bg-muted/40 p-3"><p className="text-xs text-muted-foreground">Titularidad restante: {remaining}%.</p><Button type="button" size="sm" onClick={() => setOwnerDialogOpen(true)}><Plus className="mr-1 h-3.5 w-3.5" />Agregar otro titular</Button></div> : <p className="mt-2 text-sm text-muted-foreground">{remaining === 0 ? 'No queda porcentaje de titularidad para asignar.' : 'Guardá primero el dominio para agregar otro titular.'}</p>}
       {additionalOwners.map((owner) => <p key={owner.id} className="mt-2 text-sm">{owner.displayName}: {owner.registryOwnershipPercentage}%</p>)}
       <LawyerAdditionalOwnerDialog caseId={caseId} vehicleId={vehicleId} remaining={remaining} open={ownerDialogOpen} onClose={() => setOwnerDialogOpen(false)} onLinked={() => client.invalidateQueries({ queryKey: ['cases', String(caseId), 'persons'] })} />
     </div>

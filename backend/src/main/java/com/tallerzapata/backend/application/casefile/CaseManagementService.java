@@ -23,7 +23,6 @@ import com.tallerzapata.backend.infrastructure.persistence.insurance.CaseLegalEn
 import com.tallerzapata.backend.infrastructure.persistence.insurance.CaseLegalRepository;
 import com.tallerzapata.backend.infrastructure.persistence.insurance.InsuranceProcessingEntity;
 import com.tallerzapata.backend.infrastructure.persistence.insurance.InsuranceProcessingRepository;
-import com.tallerzapata.backend.infrastructure.persistence.insurance.LawyerThirdPartyIncidentRepository;
 import com.tallerzapata.backend.infrastructure.persistence.person.PersonRepository;
 import com.tallerzapata.backend.infrastructure.persistence.vehicle.VehicleRepository;
 import com.tallerzapata.backend.infrastructure.security.AuthenticatedUser;
@@ -39,6 +38,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 @Service
 public class CaseManagementService {
@@ -57,7 +57,7 @@ public class CaseManagementService {
     private final CaseTypeRepository caseTypeRepository;
     private final InsuranceProcessingRepository insuranceProcessingRepository;
     private final CaseLegalRepository caseLegalRepository;
-    private final LawyerThirdPartyIncidentRepository lawyerThirdPartyIncidentRepository;
+    private final LawyerThirdPartyOwnership lawyerThirdPartyOwnership;
 
     public CaseManagementService(
             CaseRepository caseRepository,
@@ -72,7 +72,7 @@ public class CaseManagementService {
             CaseTypeRepository caseTypeRepository,
             InsuranceProcessingRepository insuranceProcessingRepository,
             CaseLegalRepository caseLegalRepository,
-            LawyerThirdPartyIncidentRepository lawyerThirdPartyIncidentRepository
+            LawyerThirdPartyOwnership lawyerThirdPartyOwnership
     ) {
         this.caseRepository = caseRepository;
         this.casePersonRepository = casePersonRepository;
@@ -86,13 +86,13 @@ public class CaseManagementService {
         this.caseTypeRepository = caseTypeRepository;
         this.insuranceProcessingRepository = insuranceProcessingRepository;
         this.caseLegalRepository = caseLegalRepository;
-        this.lawyerThirdPartyIncidentRepository = lawyerThirdPartyIncidentRepository;
+        this.lawyerThirdPartyOwnership = lawyerThirdPartyOwnership;
     }
 
     @Transactional
     public void addPersonToCase(Long caseId, CasePersonAddRequest request, HttpServletRequest httpRequest) {
         AuthenticatedUser currentUser = currentUserService.requireCurrentUser();
-        CaseEntity caseEntity = requireCase(caseId);
+        CaseEntity caseEntity = requireCaseForUpdate(caseId);
         accessControlService.requireCaseAccess(currentUser, caseEntity, "caso.crear");
 
         if (!personRepository.existsById(request.personId())) {
@@ -103,20 +103,23 @@ public class CaseManagementService {
         }
 
         String caseRoleCode = normalizeCode(request.caseRoleCode());
-        Integer ownershipPercentage = validateRegistryOwnershipPercentage(caseEntity, null, caseRoleCode, request.vehicleId(), request.porcentajeTitularidad());
+        CasePersonEntity existingOwner = "TITULAR".equals(caseRoleCode) && request.vehicleId() != null && isThirdPartyLawyer(caseEntity)
+                ? casePersonRepository.findFirstByCaseIdAndPersonIdAndCaseRoleCodeAndVehicleId(caseId, request.personId(), caseRoleCode, request.vehicleId()).orElse(null)
+                : null;
+        Integer ownershipPercentage = validateRegistryOwnershipPercentage(caseEntity, existingOwner == null ? null : existingOwner.getId(), caseRoleCode, request.vehicleId(), request.porcentajeTitularidad());
 
         boolean isMain = Boolean.TRUE.equals(request.isMain());
-        if (isMain && casePersonRepository.existsByCaseIdAndPrincipalTrue(caseId)) {
+        if (isMain && (existingOwner == null || !Boolean.TRUE.equals(existingOwner.getPrincipal())) && casePersonRepository.existsByCaseIdAndPrincipalTrue(caseId)) {
             throw new ConflictException("El caso ya tiene una persona principal");
         }
 
-        CasePersonEntity entity = new CasePersonEntity();
+        CasePersonEntity entity = existingOwner == null ? new CasePersonEntity() : existingOwner;
         entity.setCaseId(caseId);
         entity.setPersonId(request.personId());
         entity.setCaseRoleCode(caseRoleCode);
         entity.setVehicleId(request.vehicleId());
-        entity.setPrincipal(isMain);
-        entity.setNotas(blankToNull(request.notes()));
+        if (existingOwner == null || request.isMain() != null) entity.setPrincipal(isMain);
+        if (existingOwner == null || request.notes() != null) entity.setNotas(blankToNull(request.notes()));
         entity.setRegistryOwnershipPercentage(ownershipPercentage);
         entity = casePersonRepository.save(entity);
 
@@ -125,9 +128,9 @@ public class CaseManagementService {
                 caseId,
                 "caso_personas",
                 entity.getId(),
-                "agregar_persona_caso",
+                existingOwner == null ? "agregar_persona_caso" : "actualizar_persona_caso",
                 null,
-                caseAuditService.toJson(CaseAuditService.auditMap("personId", entity.getPersonId(), "caseRoleCode", entity.getCaseRoleCode(), "isMain", isMain, "porcentajeTitularidad", ownershipPercentage)),
+                caseAuditService.toJson(CaseAuditService.auditMap("personId", entity.getPersonId(), "caseRoleCode", entity.getCaseRoleCode(), "isMain", entity.getPrincipal(), "porcentajeTitularidad", ownershipPercentage)),
                 caseAuditService.toJson(Map.of("domain", "casefile")),
                 httpRequest
         );
@@ -150,15 +153,13 @@ public class CaseManagementService {
         }
         List<CasePersonEntity> existingTitulares = casePersonRepository.findByCaseIdAndCaseRoleCodeOrderByIdAsc(caseId, caseRoleCode);
         int registered = existingTitulares.stream()
-                .filter(titular -> isThirdPartyLawyer(caseEntity) || (vehicleId == null ? titular.getVehicleId() == null : vehicleId.equals(titular.getVehicleId())))
+                .filter(titular -> Objects.equals(vehicleId, titular.getVehicleId()))
                 .filter(titular -> !titular.getId().equals(excludedRelationId))
                 .map(CasePersonEntity::getRegistryOwnershipPercentage)
                 .filter(existing -> existing != null)
                 .reduce(0, Integer::sum);
         int primaryLawyerOwnerPercentage = isThirdPartyLawyer(caseEntity)
-                ? lawyerThirdPartyIncidentRepository.findByCaseId(caseId)
-                .map(incident -> incident.getOwnershipPercentage() == null ? 0 : incident.getOwnershipPercentage())
-                .orElse(0)
+                ? lawyerThirdPartyOwnership.incidentPercentageForVehicle(caseId, vehicleId)
                 : 0;
         if (primaryLawyerOwnerPercentage + registered + percentage > 100) {
             throw new ConflictException("La titularidad registrada del vehiculo supera el 100%");
@@ -169,7 +170,7 @@ public class CaseManagementService {
     @Transactional
     public void updateCasePerson(Long caseId, Long relationId, CasePersonUpdateRequest request, HttpServletRequest httpRequest) {
         AuthenticatedUser currentUser = currentUserService.requireCurrentUser();
-        CaseEntity caseEntity = requireCase(caseId);
+        CaseEntity caseEntity = requireCaseForUpdate(caseId);
         accessControlService.requireCaseAccess(currentUser, caseEntity, "caso.crear");
         requireThirdPartyOwnershipCase(caseEntity);
         CasePersonEntity entity = casePersonRepository.findByIdAndCaseId(relationId, caseId).orElseThrow(() -> new ResourceNotFoundException("No existe la relación de persona en esta carpeta"));
@@ -184,7 +185,7 @@ public class CaseManagementService {
     @Transactional
     public void removeCasePerson(Long caseId, Long relationId, HttpServletRequest httpRequest) {
         AuthenticatedUser currentUser = currentUserService.requireCurrentUser();
-        CaseEntity caseEntity = requireCase(caseId);
+        CaseEntity caseEntity = requireCaseForUpdate(caseId);
         accessControlService.requireCaseAccess(currentUser, caseEntity, "caso.crear");
         requireThirdPartyOwnershipCase(caseEntity);
         CasePersonEntity entity = casePersonRepository.findByIdAndCaseId(relationId, caseId).orElseThrow(() -> new ResourceNotFoundException("No existe la relación de persona en esta carpeta"));
@@ -372,6 +373,11 @@ public class CaseManagementService {
 
     private CaseEntity requireCase(Long caseId) {
         return caseRepository.findById(caseId)
+                .orElseThrow(() -> new ResourceNotFoundException("No existe el caso " + caseId));
+    }
+
+    private CaseEntity requireCaseForUpdate(Long caseId) {
+        return caseRepository.findByIdForUpdate(caseId)
                 .orElseThrow(() -> new ResourceNotFoundException("No existe el caso " + caseId));
     }
 

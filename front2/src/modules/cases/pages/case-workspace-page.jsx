@@ -21,6 +21,7 @@ import { ExtraBudgetPaymentsPanel } from '@/modules/cases/components/extra-budge
 import { GestionTramiteEditor } from '@/modules/cases/components/gestion-tramite-editor';
 import { TaskAgenda } from '@/modules/cases/components/task-agenda';
 import { DocumentsSection } from '@/modules/cases/components/documents-section';
+import { formatVehicleOutcome } from '@/modules/cases/lib/format-vehicle-outcome';
 import { FranchiseRecoveryEditor } from '@/modules/cases/components/franchise-recovery-editor';
 import { FranchiseRecoveryPaymentsEditor } from '@/modules/cases/components/franchise-recovery-payments-editor';
 import { ThirdPartyLawyerEditor } from '@/modules/cases/components/third-party-lawyer-editor';
@@ -1059,7 +1060,7 @@ const FichaReparacionSubTab = ({ budget, latestAppointment, latestIntake, latest
           {latestAppointment?.notes ? <ReadOnlyField label="Notas del turno" value={latestAppointment.notes} /> : null}
           <ReadOnlyField label="Ingreso" value={latestIntake?.intakeAt ? latestIntake.intakeAt.slice(0, 16).replace('T', ' ') : 'Pendiente'} />
           <ReadOnlyField label="Kilometraje ingreso" value={latestIntake?.mileage ? String(latestIntake.mileage) : '—'} />
-          <ReadOnlyField label="Egreso" value={latestOutcome?.outcomeAt ? latestOutcome.outcomeAt.slice(0, 16).replace('T', ' ') : 'Pendiente'} />
+          <ReadOnlyField label="Egreso" value={formatVehicleOutcome(latestOutcome?.outcomeAt)} />
           <ReadOnlyField label="Definitivo" value={latestOutcome?.definitive ? 'Sí' : latestOutcome ? 'No' : '—'} />
           <ReadOnlyField label="Debe reingresar" value={latestOutcome?.shouldReenter ? 'Sí' : latestOutcome ? 'No' : '—'} />
         </div>
@@ -1247,7 +1248,7 @@ const CaseDetailsPanel = ({ caseId, caseDetail, budget, paymentSummary, widgets,
           <WidgetRow label="Estado actual" value={repairStatus} />
           <WidgetRow label="Turno" value={appointmentLabel} />
           {latestIntake?.intakeAt ? <WidgetRow label="Ingreso" value={formatDateTime(latestIntake.intakeAt)} /> : null}
-          {latestOutcome?.outcomeAt ? <WidgetRow label="Ultimo egreso" value={formatDateTime(latestOutcome.outcomeAt)} /> : null}
+          <WidgetRow label="Egreso (salida efectiva)" value={formatVehicleOutcome(latestOutcome?.outcomeAt)} />
         </MiniCard>
 
         <MiniCard label="Pagos" value={paymentsState} color={paymentSummary?.paidInFull ? 'emerald' : widgets?.budget?.exists ? 'amber' : 'slate'}>

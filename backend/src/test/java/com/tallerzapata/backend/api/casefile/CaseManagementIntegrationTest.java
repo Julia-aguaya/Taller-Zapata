@@ -155,31 +155,106 @@ class CaseManagementIntegrationTest {
     void shouldManageLawyerOwnersAgainstPrimaryOwnershipPercentage() throws Exception {
         jdbcTemplate.update("UPDATE casos SET tipo_tramite_id = ? WHERE id = ?", 6L, 100L);
         jdbcTemplate.update("INSERT INTO personas (id, public_id, tipo_persona, nombre, nombre_mostrar, activo) VALUES (?, ?, ?, ?, ?, ?)", 12L, "00000000-0000-0000-0000-000000001012", "fisica", "Beto", "Beto Test", true);
+        jdbcTemplate.update("INSERT INTO caso_terceros (caso_id, vehiculo_tercero_id) VALUES (?, ?)", 100L, 11L);
         jdbcTemplate.update("INSERT INTO caso_terceros_abogado_siniestro (caso_id, porcentaje_titularidad) VALUES (?, ?)", 100L, 40);
 
         mockMvc.perform(post("/api/v1/cases/100/persons").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsBytes(new CasePersonAddRequest(11L, "TITULAR", 10L, false, null, 30))))
+                        .content(objectMapper.writeValueAsBytes(new CasePersonAddRequest(11L, "TITULAR", 11L, false, null, 30))))
                 .andExpect(status().isOk());
         Long relationId = jdbcTemplate.queryForObject("SELECT id FROM caso_personas WHERE caso_id = ? AND persona_id = ?", Long.class, 100L, 11L);
 
         mockMvc.perform(put("/api/v1/cases/100/persons/{relationId}", relationId).header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsBytes(new CasePersonUpdateRequest("TITULAR", 10L, null, 50))))
+                        .content(objectMapper.writeValueAsBytes(new CasePersonUpdateRequest("TITULAR", 11L, null, 50))))
                 .andExpect(status().isOk());
 
         mockMvc.perform(post("/api/v1/cases/100/persons").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsBytes(new CasePersonAddRequest(12L, "TITULAR", 10L, false, null, 20))))
+                        .content(objectMapper.writeValueAsBytes(new CasePersonAddRequest(12L, "TITULAR", 11L, false, null, 20))))
                 .andExpect(status().isConflict());
 
         mockMvc.perform(delete("/api/v1/cases/100/persons/{relationId}", relationId).header("X-User-Id", "3"))
                 .andExpect(status().isOk());
 
         mockMvc.perform(post("/api/v1/cases/100/persons").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsBytes(new CasePersonAddRequest(12L, "TITULAR", 10L, false, null, 60))))
+                        .content(objectMapper.writeValueAsBytes(new CasePersonAddRequest(12L, "TITULAR", 11L, false, null, 60))))
                 .andExpect(status().isOk());
 
         mockMvc.perform(put("/api/v1/cases/100/lawyer-third-party-incident").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"ownershipPercentage\":50}"))
                 .andExpect(status().isConflict());
+    }
+
+    @Test
+    void shouldAllowOneHundredPercentPerVehicleWithoutDuplicatingLawyerOwnership() throws Exception {
+        jdbcTemplate.update("UPDATE casos SET tipo_tramite_id = 6 WHERE id = 100");
+        jdbcTemplate.update("INSERT INTO caso_terceros (caso_id, vehiculo_tercero_id) VALUES (100, 11)");
+        // This is the registral ownership saved from Ficha técnica, not the third-party incident.
+        mockMvc.perform(post("/api/v1/cases/100/persons").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(new CasePersonAddRequest(10L, "TITULAR", 10L, false, "Ficha histórica", 100))))
+                .andExpect(status().isOk());
+        Long primaryOwnerId = jdbcTemplate.queryForObject("SELECT id FROM caso_personas WHERE caso_id = 100 AND rol_caso_codigo = 'TITULAR' AND vehiculo_id = 10", Long.class);
+
+        String incident = "{\"driverName\":\"Ana Test\",\"driverIsOwner\":true,\"ownershipPercentage\":100}";
+        mockMvc.perform(put("/api/v1/cases/100/lawyer-third-party-incident").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON).content(incident))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ownershipPercentage").value(100));
+        Long incidentId = jdbcTemplate.queryForObject("SELECT id FROM caso_terceros_abogado_siniestro WHERE caso_id = 100", Long.class);
+        mockMvc.perform(put("/api/v1/cases/100/lawyer-third-party-incident").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON).content(incident))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.driverIsOwner").value(true));
+        assertThat(jdbcTemplate.queryForList("SELECT id FROM caso_terceros_abogado_siniestro WHERE caso_id = 100", Long.class)).containsExactly(incidentId);
+
+        // The primary owner can also be saved again while the third-party incident is at 100%.
+        mockMvc.perform(post("/api/v1/cases/100/persons").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(new CasePersonAddRequest(10L, "TITULAR", 10L, false, null, 100))))
+                .andExpect(status().isOk());
+        for (long vehicleId : new long[]{10L, 11L}) {
+            mockMvc.perform(post("/api/v1/cases/100/persons").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsBytes(new CasePersonAddRequest(11L, "TITULAR", vehicleId, false, null, 1))))
+                    .andExpect(status().isConflict());
+        }
+        assertThat(jdbcTemplate.queryForList("SELECT id FROM caso_personas WHERE caso_id = 100 AND rol_caso_codigo = 'TITULAR'", Long.class)).containsExactly(primaryOwnerId);
+        assertThat(jdbcTemplate.queryForObject("SELECT porcentaje_titularidad FROM caso_personas WHERE id = ?", Integer.class, primaryOwnerId)).isEqualTo(100);
+        assertThat(jdbcTemplate.queryForObject("SELECT notas FROM caso_personas WHERE id = ?", String.class, primaryOwnerId)).isEqualTo("Ficha histórica");
+        mockMvc.perform(get("/api/v1/cases/100/lawyer-third-party-incident").header("X-User-Id", "3"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.ownershipPercentage").value(100));
+    }
+
+    @Test
+    void shouldValidateLawyerIncidentAgainstOwnersOfTheVehicleIdentifiedByPlateBeforeLinking() throws Exception {
+        jdbcTemplate.update("UPDATE casos SET tipo_tramite_id = 6 WHERE id = 100");
+        jdbcTemplate.update("INSERT INTO caso_personas (id, caso_id, persona_id, rol_caso_codigo, vehiculo_id, es_principal, porcentaje_titularidad) VALUES (5, 100, 11, 'TITULAR', 11, false, 40)");
+
+        mockMvc.perform(put("/api/v1/cases/100/lawyer-third-party-incident").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"thirdPartyPlate\":\"xy 987-za\",\"driverIsOwner\":true,\"ownershipPercentage\":60}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/v1/cases/100/lawyer-third-party-incident").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"thirdPartyPlate\":\"XY987ZA\",\"driverIsOwner\":true,\"ownershipPercentage\":61}"))
+                .andExpect(status().isConflict());
+        assertThat(jdbcTemplate.queryForObject("SELECT porcentaje_titularidad FROM caso_terceros_abogado_siniestro WHERE caso_id = 100", Integer.class)).isEqualTo(60);
+        assertThat(jdbcTemplate.queryForObject("SELECT porcentaje_titularidad FROM caso_personas WHERE id = 5", Integer.class)).isEqualTo(40);
+    }
+
+    @Test
+    void shouldValidateAnIncidentWithoutPlateWhenItsThirdPartyVehicleIsLinked() throws Exception {
+        jdbcTemplate.update("UPDATE casos SET tipo_tramite_id = 6 WHERE id = 100");
+        jdbcTemplate.update("INSERT INTO caso_personas (id, caso_id, persona_id, rol_caso_codigo, vehiculo_id, es_principal, porcentaje_titularidad) VALUES (5, 100, 11, 'TITULAR', 11, false, 40)");
+
+        mockMvc.perform(put("/api/v1/cases/100/lawyer-third-party-incident").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"driverIsOwner\":true,\"ownershipPercentage\":100}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/v1/cases/100/third-party-workshop").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"thirdPartyVehicleId\":11}"))
+                .andExpect(status().isConflict());
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM caso_terceros WHERE caso_id = 100", Integer.class)).isZero();
+
+        mockMvc.perform(put("/api/v1/cases/100/lawyer-third-party-incident").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"driverIsOwner\":true,\"ownershipPercentage\":60}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/v1/cases/100/third-party-workshop").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"thirdPartyVehicleId\":11}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.thirdPartyVehicleId").value(11));
+        assertThat(jdbcTemplate.queryForObject("SELECT porcentaje_titularidad FROM caso_personas WHERE id = 5", Integer.class)).isEqualTo(40);
     }
 
     @Test

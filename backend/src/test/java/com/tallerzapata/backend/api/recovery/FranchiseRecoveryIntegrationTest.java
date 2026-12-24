@@ -358,10 +358,35 @@ class FranchiseRecoveryIntegrationTest {
         mockMvc.perform(put("/api/v1/cases/100/franchise-recovery").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsBytes(new FranchiseRecoveryUpsertRequest("ABOGADO", 101L, "0101TZ", "PROCEDE", null, new BigDecimal("100.00"), false, false, null, null, null, false, null, true)))).andExpect(status().isOk());
         mockMvc.perform(put("/api/v1/cases/100/legal").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsBytes(new com.tallerzapata.backend.api.insurance.CaseLegalUpsertRequest("CON_PODER", "DANIO_MATERIAL", "JUDICIAL", LocalDate.of(2026, 1, 15), "CIUJ-RF-100", "Juzgado 1", "Autos RF", null, null, null, false, null, null, null, null, null)))).andExpect(status().isOk()).andExpect(jsonPath("$.cuij").value("CIUJ-RF-100"));
         mockMvc.perform(get("/api/v1/cases/100/legal").header("X-User-Id", "3")).andExpect(status().isOk()).andExpect(jsonPath("$.instanceCode").value("JUDICIAL"));
+        jdbcTemplate.update("UPDATE caso_legal SET observaciones = ?, notas_cierre = ? WHERE caso_id = 100", "Antecedente anterior", "Nota anterior");
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/api/v1/cases/100/legal/notes").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"closingNotes\":\"Nota anterior\\nNueva anotación\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/cases/100/legal").header("X-User-Id", "3"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.observations").value("Antecedente anterior"))
+                .andExpect(jsonPath("$.closingNotes").value("Nota anterior\nNueva anotación"))
+                .andExpect(jsonPath("$.cuij").value("CIUJ-RF-100"));
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM caso_legal WHERE caso_id = ?", Integer.class, 101L)).isZero();
         saveRecovery("PROCEDE", false, false, null, new BigDecimal("100.00"));
         mockMvc.perform(get("/api/v1/cases/100/legal").header("X-User-Id", "3")).andExpect(status().isConflict());
         assertThat(jdbcTemplate.queryForObject("SELECT cuij FROM caso_legal WHERE caso_id = ?", String.class, 100L)).isEqualTo("CIUJ-RF-100");
+    }
+
+    @Test
+    void shouldExposeTheBaseFranchiseAndKeepTheManuallySavedRecoveryAmount() throws Exception {
+        jdbcTemplate.update("INSERT INTO caso_franquicia (caso_id, estado_franquicia_codigo, monto_franquicia, tipo_recupero_codigo) VALUES (101, 'SIN_DEFINIR', 1200.50, 'TERCERO')");
+        mockMvc.perform(get("/api/v1/cases/101/franchise").header("X-User-Id", "3"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.franchiseAmount").value(1200.50));
+        mockMvc.perform(put("/api/v1/cases/100/franchise-recovery").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"managerCode\":\"ABOGADO\",\"recoveryAmount\":950.25}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.recoveryAmount").value(950.25));
+        mockMvc.perform(get("/api/v1/cases/100/franchise-recovery").header("X-User-Id", "3"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.baseCaseId").value(101))
+                .andExpect(jsonPath("$.recoveryAmount").value(950.25));
+        assertThat(jdbcTemplate.queryForObject("SELECT monto_franquicia FROM caso_franquicia WHERE caso_id = 101", BigDecimal.class))
+                .isEqualByComparingTo("1200.50");
     }
 
     @Test
@@ -391,11 +416,52 @@ class FranchiseRecoveryIntegrationTest {
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM legal_rubros_recuperables rubro JOIN caso_legal legal ON legal.id = rubro.caso_legal_id WHERE legal.caso_id = ? AND rubro.concepto = ?", Integer.class, 100L, "Franquicia")).isEqualTo(1);
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM movimientos_financieros WHERE caso_id = ? AND origen_flujo_codigo = 'LEGAL'", Integer.class, 100L)).isEqualTo(1);
 
+        Long previousItem = jdbcTemplate.queryForObject("SELECT id FROM legal_rubros_recuperables WHERE concepto = 'Franquicia'", Long.class);
+        mockMvc.perform(post("/api/v1/cases/100/legal-recoverables").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"concept\":\"Traslado\",\"amount\":125.50,\"sumsToWorkshop\":false}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.concept").value("Traslado"));
+        mockMvc.perform(post("/api/v1/cases/100/legal-recoverables").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"concept\":\"Rubro inválido\",\"amount\":0}"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(get("/api/v1/cases/100/legal-recoverables").header("X-User-Id", "3"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].id").value(previousItem.intValue()))
+                .andExpect(jsonPath("$[0].amount").value(500))
+                .andExpect(jsonPath("$[1].concept").value("Traslado"))
+                .andExpect(jsonPath("$[1].amount").value(125.50));
+
         saveRecovery("PROCEDE", false, false, null, new BigDecimal("100.00"));
         mockMvc.perform(post("/api/v1/cases/100/legal-recoverables").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"concept\":\"Franquicia adicional\",\"amount\":100,\"sumsToWorkshop\":false}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message").value("Rubros legales solo aplican a reclamos de terceros por abogado o recuperos gestionados por abogado"));
+    }
+
+    @Test
+    void shouldLinkTheExistingThirdPartyVehicleWithoutChangingItsRecordOrOtherCase() throws Exception {
+        jdbcTemplate.update("INSERT INTO vehiculos (id, public_id, dominio, dominio_normalizado, marca_texto, modelo_texto, activo) VALUES (11, '00000000-0000-0000-0000-000000002011', 'XY987ZA', 'XY987ZA', 'Ford', 'Focus', true)");
+        jdbcTemplate.update("UPDATE caso_terceros SET vehiculo_tercero_id = 11 WHERE caso_id = 101");
+        var originalVehicle = jdbcTemplate.queryForMap("SELECT * FROM vehiculos WHERE id = 11");
+        var originalLink = jdbcTemplate.queryForMap("SELECT * FROM caso_terceros WHERE caso_id = 101");
+
+        mockMvc.perform(post("/api/v1/vehicles").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"plate\":\"XY987ZA\",\"brandText\":\"Otra marca\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("Ya existe un vehiculo con ese dominio"));
+        mockMvc.perform(get("/api/v1/vehicles").param("plate", "xy 987-za").header("X-User-Id", "3"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(11));
+        mockMvc.perform(put("/api/v1/cases/100/third-party-workshop").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"thirdPartyVehicleId\":11}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.thirdPartyVehicleId").value(11));
+        mockMvc.perform(get("/api/v1/cases/100/third-party-workshop").header("X-User-Id", "3"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.thirdPartyVehicleId").value(11));
+
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM vehiculos WHERE dominio_normalizado = 'XY987ZA'", Integer.class)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForMap("SELECT * FROM vehiculos WHERE id = 11")).isEqualTo(originalVehicle);
+        assertThat(jdbcTemplate.queryForMap("SELECT * FROM caso_terceros WHERE caso_id = 101")).isEqualTo(originalLink);
     }
 
     private void saveRecovery(String opinion, boolean enablesRepair, boolean recoversClient, BigDecimal clientAmount, BigDecimal recoveryAmount) throws Exception {

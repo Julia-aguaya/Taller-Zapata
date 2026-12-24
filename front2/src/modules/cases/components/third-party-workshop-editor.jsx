@@ -133,12 +133,14 @@ const InsuranceDataSection = ({ caseId }) => {
 };
 
 const emptyPersonDetails = { personId: '', name: '', lastName: '', dni: '', address: '', ownership: '100' };
+const emptyIncidentVehicle = { id: '', plate: '', brandText: '', modelText: '' };
+const incidentVehicle = (data) => ({ id: String(data.id), plate: data.plate ?? '', brandText: data.brandText ?? '', modelText: data.modelText ?? '' });
 const addressText = (address) => [address?.calle, address?.numero, address?.piso && `Piso ${address.piso}`, address?.depto && `Dto. ${address.depto}`, address?.localidad, address?.provincia].filter(Boolean).join(', ');
 const personPayload = (person, current = {}) => ({ tipoPersona: current.tipoPersona ?? 'fisica', nombre: person.name || null, apellido: person.lastName || null, razonSocial: current.razonSocial ?? null, tipoDocumentoCodigo: current.tipoDocumentoCodigo ?? 'DNI', numeroDocumento: person.dni || null, cuitCuil: current.cuitCuil ?? null, fechaNacimiento: current.fechaNacimiento ?? null, telefonoPrincipal: current.telefonoPrincipal ?? null, emailPrincipal: current.emailPrincipal ?? null, ocupacion: current.ocupacion ?? null, observaciones: current.observaciones ?? null, estadoCivilCodigo: current.estadoCivilCodigo ?? null, activo: current.activo ?? true });
 
 const PersonSummaryFields = ({ prefix, value, onChange, allowOwnership = false }) => <div className="grid gap-2 md:grid-cols-2"><Input aria-label={`Nombre ${prefix}`} value={value.name} onChange={(event) => onChange((current) => ({ ...current, name: event.target.value }))} placeholder="Nombre" /><Input aria-label={`Apellido ${prefix}`} value={value.lastName} onChange={(event) => onChange((current) => ({ ...current, lastName: event.target.value }))} placeholder="Apellido" /><Input aria-label={`DNI ${prefix}`} value={value.dni} onChange={(event) => onChange((current) => ({ ...current, dni: event.target.value }))} placeholder="DNI" /><Input aria-label={`Domicilio ${prefix}`} value={value.address} onChange={(event) => onChange((current) => ({ ...current, address: event.target.value }))} placeholder="Domicilio" />{allowOwnership ? <Input aria-label={`Porcentaje ${prefix}`} type="number" min="1" max="100" value={value.ownership} onChange={(event) => onChange((current) => ({ ...current, ownership: event.target.value }))} /> : null}</div>;
 
-export const ThirdPartyWorkshopIncidentSection = ({ caseId }) => {
+export const ThirdPartyWorkshopIncidentSection = ({ caseId, reuseRegisteredVehicle = false }) => {
   const queryClient = useQueryClient();
   const incidentQuery = useQuery({ queryKey: ['cases', String(caseId), 'incident'], queryFn: () => requestJson(`/cases/${caseId}/incident`) });
   const workshopQuery = useQuery({ queryKey: ['cases', String(caseId), 'third-party-workshop'], queryFn: () => getThirdPartyWorkshop(caseId) });
@@ -149,7 +151,15 @@ export const ThirdPartyWorkshopIncidentSection = ({ caseId }) => {
   const driverQuery = useQuery({ queryKey: ['persons', driverPersonId], queryFn: () => requestJson(`/persons/${driverPersonId}`), enabled: Boolean(driverPersonId) });
   const driverAddressesQuery = useQuery({ queryKey: ['persons', driverPersonId, 'addresses'], queryFn: () => requestJson(`/persons/${driverPersonId}/addresses`), enabled: Boolean(driverPersonId) });
   const [incident, setIncident] = useState({ location: '', incidentTime: '', dynamics: '', observations: '' });
-  const [vehicle, setVehicle] = useState({ id: '', plate: '', brandText: '', modelText: '' });
+  const [vehicle, setVehicle] = useState(emptyIncidentVehicle);
+  const plate = vehicle.plate.trim();
+  const existingVehicleQuery = useQuery({
+    queryKey: ['vehicles', 'recovery-plate', plate],
+    queryFn: () => searchVehicles({ plate }),
+    enabled: reuseRegisteredVehicle && !vehicle.id && plate.replace(/[^a-z0-9]/gi, '').length >= 2,
+    retry: false,
+  });
+  const existingVehicle = !vehicle.id && reuseRegisteredVehicle ? existingVehicleQuery.data?.[0] : null;
   const [driver, setDriver] = useState(emptyPersonDetails);
   const [driverIsOwner, setDriverIsOwner] = useState(false);
   const [ownerDraft, setOwnerDraft] = useState(emptyPersonDetails);
@@ -159,7 +169,7 @@ export const ThirdPartyWorkshopIncidentSection = ({ caseId }) => {
   const ownershipTotal = owners.reduce((total, owner) => total + Number(owner.registryOwnershipPercentage ?? 0), 0);
   const remaining = Math.max(0, 100 - ownershipTotal);
   useEffect(() => { const data = incidentQuery.data; if (data) setIncident({ location: data.location ?? '', incidentTime: data.incidentTime ?? '', dynamics: data.dynamics ?? '', observations: data.observations ?? '' }); }, [incidentQuery.data]);
-  useEffect(() => { const data = vehicleQuery.data; if (data?.id) setVehicle({ id: String(data.id), plate: data.plate ?? '', brandText: data.brandText ?? '', modelText: data.modelText ?? '' }); }, [vehicleQuery.data]);
+  useEffect(() => { const data = vehicleQuery.data; if (data?.id) setVehicle(incidentVehicle(data)); }, [vehicleQuery.data]);
   useEffect(() => { const person = driverQuery.data; if (person) setDriver((current) => ({ ...current, personId: String(person.id), name: person.nombre ?? '', lastName: person.apellido ?? '', dni: person.numeroDocumento ?? '', address: addressText((driverAddressesQuery.data ?? []).find((address) => address.principal) ?? driverAddressesQuery.data?.[0]) })); }, [driverQuery.data, driverAddressesQuery.data]);
   useEffect(() => { setDriverIsOwner(Boolean(driverPersonId && owners.some((owner) => String(owner.personId) === String(driverPersonId)))); }, [driverPersonId, personsQuery.data, vehicleId]);
   const savePerson = async (details, current = null) => {
@@ -168,10 +178,14 @@ export const ThirdPartyWorkshopIncidentSection = ({ caseId }) => {
     return saved;
   };
   const saveMutation = useMutation({ mutationFn: async () => {
+    if (reuseRegisteredVehicle && !vehicle.id && plate && (await searchVehicles({ plate })).length) {
+      await queryClient.invalidateQueries({ queryKey: ['vehicles', 'recovery-plate', plate] });
+      throw new Error('El dominio ya está registrado. Elegí el vehículo existente antes de guardar.');
+    }
     await requestJson(`/cases/${caseId}/incident`, { method: 'PUT', body: JSON.stringify({ incidentDate: incidentQuery.data?.incidentDate ?? null, incidentTime: incident.incidentTime || null, location: incident.location || null, dynamics: incident.dynamics || null, observations: incident.observations || null }) });
     let savedVehicleId = Number(vehicle.id) || null;
-    if (!savedVehicleId && vehicle.plate.trim()) savedVehicleId = (await createVehicle({ brandId: null, modelId: null, brandText: vehicle.brandText || null, modelText: vehicle.modelText || null, plate: vehicle.plate.trim(), year: null, vehicleTypeCode: 'SEDAN', usageCode: 'PARTICULAR', color: null, paintCode: null, chasis: null, motor: null, transmissionCode: null, mileage: null, observaciones: null, activo: true })).id;
-    else if (savedVehicleId) await requestJson(`/vehicles/${savedVehicleId}`, { method: 'PUT', body: JSON.stringify({ ...vehicleQuery.data, plate: vehicle.plate, brandText: vehicle.brandText || null, modelText: vehicle.modelText || null }) });
+    if (!savedVehicleId && plate) savedVehicleId = (await createVehicle({ brandId: null, modelId: null, brandText: vehicle.brandText || null, modelText: vehicle.modelText || null, plate, year: null, vehicleTypeCode: 'SEDAN', usageCode: 'PARTICULAR', color: null, paintCode: null, chasis: null, motor: null, transmissionCode: null, mileage: null, observaciones: null, activo: true })).id;
+    else if (savedVehicleId && !reuseRegisteredVehicle) await requestJson(`/vehicles/${savedVehicleId}`, { method: 'PUT', body: JSON.stringify({ ...vehicleQuery.data, plate: vehicle.plate, brandText: vehicle.brandText || null, modelText: vehicle.modelText || null }) });
     const savedDriver = driver.name.trim() ? await savePerson(driver, driverQuery.data) : null;
     const saved = await saveThirdPartyWorkshop(caseId, { thirdPartyCompanyId: workshopQuery.data?.thirdPartyCompanyId ?? null, claimReference: workshopQuery.data?.claimReference ?? null, thirdPartyVehicleId: savedVehicleId, driverPersonId: savedDriver?.id ?? (driverPersonId || null), processorPersonId: workshopQuery.data?.processor?.personId ?? null, newProcessor: null, inspectorPersonId: workshopQuery.data?.inspector?.personId ?? null, newInspector: null });
     if (driverIsOwner && savedDriver && !owners.some((owner) => String(owner.personId) === String(savedDriver.id))) await addCasePerson(caseId, { personId: savedDriver.id, caseRoleCode: 'TITULAR', vehicleId: savedVehicleId, isMain: false, notes: 'Conductor titular tercero', porcentajeTitularidad: Number(driver.ownership) || remaining });
@@ -180,7 +194,45 @@ export const ThirdPartyWorkshopIncidentSection = ({ caseId }) => {
   const addOwnerMutation = useMutation({ mutationFn: async () => { const person = await savePerson(ownerDraft); return addCasePerson(caseId, { personId: person.id, caseRoleCode: 'TITULAR', vehicleId: Number(vehicle.id) || null, isMain: false, notes: 'Titular registral tercero', porcentajeTitularidad: Number(ownerDraft.ownership) }); }, onSuccess: async () => { setOwnerDraft({ ...emptyPersonDetails, ownership: String(remaining) }); setOwnerSearch(''); await queryClient.invalidateQueries({ queryKey: ['cases', String(caseId), 'persons'] }); }, onError: (error) => toast.error(error.message || 'No se pudo agregar el titular.') });
   const updateOwnerMutation = useMutation({ mutationFn: async ({ owner, ownership, details }) => { await savePerson(details); return updateCasePerson(caseId, owner.id, { caseRoleCode: 'TITULAR', vehicleId: Number(vehicle.id) || null, isMain: false, notes: owner.notes ?? 'Titular registral tercero', porcentajeTitularidad: Number(ownership) }); }, onSuccess: () => queryClient.invalidateQueries({ queryKey: ['cases', String(caseId), 'persons'] }) });
   const removeOwnerMutation = useMutation({ mutationFn: (relationId) => deleteCasePerson(caseId, relationId), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['cases', String(caseId), 'persons'] }) });
-  return <section className="rounded-3xl border border-border/70 bg-card p-5"><div className="flex items-center justify-between gap-3"><div><h4 className="text-sm font-semibold">Datos del siniestro</h4><p className="text-xs text-muted-foreground">Vehículo, personas involucradas y descripción del hecho.</p></div><Button size="sm" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}><Save className="mr-1.5 h-3.5 w-3.5" />Guardar</Button></div><div className="mt-4 grid gap-3 md:grid-cols-2"><Field label="Lugar de ocurrencia"><Input aria-label="Lugar de ocurrencia" value={incident.location} onChange={(event) => setIncident((current) => ({ ...current, location: event.target.value }))} /></Field><Field label="Hora"><Input aria-label="Hora" type="time" value={incident.incidentTime} onChange={(event) => setIncident((current) => ({ ...current, incidentTime: event.target.value }))} /></Field><Field label="Dominio del tercero"><Input aria-label="Dominio del tercero" value={vehicle.plate} onChange={(event) => setVehicle((current) => ({ ...current, plate: event.target.value }))} /></Field><Field label="Marca"><Input aria-label="Marca" value={vehicle.brandText} onChange={(event) => setVehicle((current) => ({ ...current, brandText: event.target.value }))} /></Field><Field label="Modelo"><Input aria-label="Modelo" value={vehicle.modelText} onChange={(event) => setVehicle((current) => ({ ...current, modelText: event.target.value }))} /></Field><Field label="¿Es titular?"><select aria-label="¿Es titular?" value={driverIsOwner ? 'SI' : 'NO'} onChange={(event) => setDriverIsOwner(event.target.value === 'SI')} className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm"><option value="SI">Sí</option><option value="NO">No</option></select></Field><Field label="Conductor/a del vehículo tercero" className="md:col-span-2"><PersonSummaryFields prefix="Conductor/a" value={driver} onChange={setDriver} allowOwnership={driverIsOwner} /></Field><Field label="Dinámica del siniestro" className="md:col-span-2"><Textarea aria-label="Dinámica del siniestro" value={incident.dynamics} onChange={(event) => setIncident((current) => ({ ...current, dynamics: event.target.value }))} className="min-h-20 resize-y" /></Field><Field label="Observaciones" className="md:col-span-2"><Textarea aria-label="Observaciones" value={incident.observations} onChange={(event) => setIncident((current) => ({ ...current, observations: event.target.value }))} className="min-h-20 resize-y" /></Field></div><div className="mt-5 border-t border-border/60 pt-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><h5 className="text-sm font-medium">Titular/es del vehículo tercero</h5><p className="text-xs text-muted-foreground">Total asignado: {ownershipTotal}% · Restante: {remaining}%</p></div></div>{owners.map((owner) => <OwnerRow key={owner.id} caseId={caseId} owner={owner} onSave={(ownership, details) => updateOwnerMutation.mutate({ owner, ownership, details })} onRemove={() => removeOwnerMutation.mutate(owner.id)} />)}{!driverIsOwner ? <div className="mt-3"><Input aria-label="Buscar titular" value={ownerSearch} onChange={(event) => setOwnerSearch(event.target.value)} placeholder="Buscar titular existente" />{(ownerSearchQuery.data ?? []).map((person) => <button key={person.id} type="button" className="mt-1 block text-left text-sm text-primary" onClick={() => setOwnerDraft({ personId: String(person.id), name: person.nombre ?? '', lastName: person.apellido ?? '', dni: person.numeroDocumento ?? '', address: '', ownership: String(remaining) })}>{person.nombreMostrar}</button>)}</div> : null}<div className="mt-3"><PersonSummaryFields prefix="Titular tercero" value={ownerDraft} onChange={setOwnerDraft} allowOwnership /><Button className="mt-2" size="sm" type="button" onClick={() => addOwnerMutation.mutate()} disabled={addOwnerMutation.isPending || !ownerDraft.name.trim() || remaining === 0}>Agregar tercero</Button></div></div></section>;
+  const vehicleReadOnly = reuseRegisteredVehicle && Boolean(vehicle.id);
+  const canSave = !saveMutation.isPending && (!reuseRegisteredVehicle || !(
+    workshopQuery.isLoading || workshopQuery.isError || (vehicleId && !vehicle.id && !plate)
+    || (!vehicle.id && plate && (existingVehicleQuery.isFetching || existingVehicleQuery.isError || existingVehicle))
+  ));
+  return <section className="rounded-3xl border border-border/70 bg-card p-5" aria-label="Datos del siniestro">
+    <div className="flex items-center justify-between gap-3">
+      <div><h4 className="text-sm font-semibold">Datos del siniestro</h4><p className="text-xs text-muted-foreground">Vehículo, personas involucradas y descripción del hecho.</p></div>
+      <Button type="button" size="sm" onClick={() => saveMutation.mutate()} disabled={!canSave}><Save className="mr-1.5 h-3.5 w-3.5" />Guardar</Button>
+    </div>
+    <div className="mt-4 grid gap-3 md:grid-cols-2">
+      <Field label="Lugar de ocurrencia"><Input aria-label="Lugar de ocurrencia" value={incident.location} onChange={(event) => setIncident((current) => ({ ...current, location: event.target.value }))} /></Field>
+      <Field label="Hora"><Input aria-label="Hora" type="time" value={incident.incidentTime} onChange={(event) => setIncident((current) => ({ ...current, incidentTime: event.target.value }))} /></Field>
+      <div className="md:col-span-2">
+        <Field label="Dominio del tercero"><Input aria-label="Dominio del tercero" value={vehicle.plate} readOnly={vehicleReadOnly} onChange={(event) => setVehicle((current) => ({ ...current, plate: event.target.value }))} /></Field>
+        {vehicleReadOnly ? <Button className="mt-2" type="button" size="sm" variant="outline" disabled={saveMutation.isPending} onClick={() => setVehicle(emptyIncidentVehicle)}>Cambiar vehículo</Button> : null}
+        {existingVehicle ? <div className="mt-2 text-sm">
+          <p>El dominio ya está registrado. Confirmá que corresponde a este trámite para vincularlo sin editar su ficha.</p>
+          <Button className="mt-2" type="button" size="sm" variant="outline" onClick={() => setVehicle(incidentVehicle(existingVehicle))}>Usar vehículo existente · {[existingVehicle.plate, existingVehicle.brandText, existingVehicle.modelText].filter(Boolean).join(' · ')}</Button>
+        </div> : null}
+        {reuseRegisteredVehicle && !vehicle.id && plate && existingVehicleQuery.isError ? <div className="mt-2 text-sm">
+          <p role="alert" className="text-destructive">No se pudo verificar el dominio. {existingVehicleQuery.error.message}</p>
+          <Button type="button" size="sm" variant="outline" onClick={() => existingVehicleQuery.refetch()}>Reintentar búsqueda</Button>
+        </div> : null}
+      </div>
+      <Field label="Marca"><Input aria-label="Marca" value={vehicle.brandText} readOnly={vehicleReadOnly} onChange={(event) => setVehicle((current) => ({ ...current, brandText: event.target.value }))} /></Field>
+      <Field label="Modelo"><Input aria-label="Modelo" value={vehicle.modelText} readOnly={vehicleReadOnly} onChange={(event) => setVehicle((current) => ({ ...current, modelText: event.target.value }))} /></Field>
+      <Field label="¿Es titular?"><select aria-label="¿Es titular?" value={driverIsOwner ? 'SI' : 'NO'} onChange={(event) => setDriverIsOwner(event.target.value === 'SI')} className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm"><option value="SI">Sí</option><option value="NO">No</option></select></Field>
+      <Field label="Conductor/a del vehículo tercero" className="md:col-span-2"><PersonSummaryFields prefix="Conductor/a" value={driver} onChange={setDriver} allowOwnership={driverIsOwner} /></Field>
+      <Field label="Dinámica del siniestro" className="md:col-span-2"><Textarea aria-label="Dinámica del siniestro" value={incident.dynamics} onChange={(event) => setIncident((current) => ({ ...current, dynamics: event.target.value }))} className="min-h-20 resize-y" /></Field>
+      <Field label="Observaciones" className="md:col-span-2"><Textarea aria-label="Observaciones" value={incident.observations} onChange={(event) => setIncident((current) => ({ ...current, observations: event.target.value }))} className="min-h-20 resize-y" /></Field>
+    </div>
+    <div className="mt-5 border-t border-border/60 pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-3"><div><h5 className="text-sm font-medium">Titular/es del vehículo tercero</h5><p className="text-xs text-muted-foreground">Total asignado: {ownershipTotal}% · Restante: {remaining}%</p></div></div>
+      {owners.map((owner) => <OwnerRow key={owner.id} caseId={caseId} owner={owner} onSave={(ownership, details) => updateOwnerMutation.mutate({ owner, ownership, details })} onRemove={() => removeOwnerMutation.mutate(owner.id)} />)}
+      {!driverIsOwner ? <div className="mt-3"><Input aria-label="Buscar titular" value={ownerSearch} onChange={(event) => setOwnerSearch(event.target.value)} placeholder="Buscar titular existente" />{(ownerSearchQuery.data ?? []).map((person) => <button key={person.id} type="button" className="mt-1 block text-left text-sm text-primary" onClick={() => setOwnerDraft({ personId: String(person.id), name: person.nombre ?? '', lastName: person.apellido ?? '', dni: person.numeroDocumento ?? '', address: '', ownership: String(remaining) })}>{person.nombreMostrar}</button>)}</div> : null}
+      <div className="mt-3"><PersonSummaryFields prefix="Titular tercero" value={ownerDraft} onChange={setOwnerDraft} allowOwnership /><Button className="mt-2" size="sm" type="button" onClick={() => addOwnerMutation.mutate()} disabled={addOwnerMutation.isPending || !ownerDraft.name.trim() || remaining === 0}>Agregar tercero</Button></div>
+    </div>
+  </section>;
 };
 
 const OwnerRow = ({ owner, onSave, onRemove }) => { const personQuery = useQuery({ queryKey: ['persons', owner.personId], queryFn: () => requestJson(`/persons/${owner.personId}`) }); const [details, setDetails] = useState({ ...emptyPersonDetails, personId: String(owner.personId), ownership: String(owner.registryOwnershipPercentage ?? '') }); useEffect(() => { const person = personQuery.data; if (person?.id) setDetails((current) => ({ ...current, name: person.nombre ?? '', lastName: person.apellido ?? '', dni: person.numeroDocumento ?? '' })); }, [personQuery.data]); return <div className="mt-3 rounded-xl border border-border/60 p-3"><p className="mb-2 text-sm font-medium">{owner.displayName}</p><PersonSummaryFields prefix={`Titular ${owner.displayName}`} value={details} onChange={setDetails} allowOwnership /><div className="mt-2 flex gap-2"><Button size="sm" type="button" onClick={() => onSave(details.ownership, details)}>Guardar</Button><Button size="sm" variant="outline" type="button" onClick={onRemove}>Quitar {owner.displayName}</Button></div></div>; };

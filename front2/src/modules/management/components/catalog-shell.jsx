@@ -42,12 +42,12 @@ export const CatalogShell = ({ title, description, singular, queryPrefix, api, f
   };
   const saveMutation = useMutation({
     mutationFn: () => creating ? api.create(createPayload(form)) : api.update(selectedId, form),
-    onSuccess: async (entity) => {
-      await invalidateCatalog();
+    onSuccess: (entity) => {
       setSelectedId(entity.id);
       setCreating(false);
       setEditing(false);
       toast.success(`${singular} ${creating ? 'creado' : 'actualizado'}.`);
+      void invalidateCatalog();
     },
     onError: (error) => toast.error(creating ? createErrorMessage?.(error) || error.message || `No pude guardar el ${singular.toLowerCase()}.` : error.message || `No pude guardar el ${singular.toLowerCase()}.`),
   });
@@ -62,11 +62,14 @@ export const CatalogShell = ({ title, description, singular, queryPrefix, api, f
   });
 
   const discard = () => {
+    if (saveMutation.isPending) return;
+    saveMutation.reset();
     setEditing(false);
     setCreating(false);
     setForm(initialForm(detailQuery.data));
   };
   const select = (id) => {
+    if (saveMutation.isPending) return;
     if (editing || creating) {
       if (!window.confirm('Hay cambios sin guardar. ¿Querés descartarlos?')) return;
       discard();
@@ -74,12 +77,17 @@ export const CatalogShell = ({ title, description, singular, queryPrefix, api, f
     setSelectedId(id);
   };
   const beginCreate = () => {
+    if (saveMutation.isPending) return;
     if ((editing || creating) && !window.confirm('Hay cambios sin guardar. ¿Querés descartarlos?')) return;
     setSelectedId(null);
     setForm(initialForm());
     setCreating(true);
     setEditing(false);
+    saveMutation.reset();
   };
+  const saveError = saveMutation.isError
+    ? (creating ? createErrorMessage?.(saveMutation.error) : null) || saveMutation.error.message || `No pude guardar el ${singular.toLowerCase()}.`
+    : '';
   const items = listQuery.data ?? [];
   const selected = detailQuery.data;
   const name = listLabel(selected || form);
@@ -118,12 +126,20 @@ export const CatalogShell = ({ title, description, singular, queryPrefix, api, f
             <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Detalle</p><h3 className="mt-2 text-2xl font-semibold tracking-tight">{name}</h3></div>{!editing ? <div className="flex gap-2"><Button variant="outline" onClick={() => setEditing(true)}><Pencil className="mr-2 h-4 w-4" />Editar</Button>{selected?.active !== false && selected?.activo !== false ? <Button variant="outline" className="text-destructive" onClick={() => setConfirmDeactivate(true)}><Trash2 className="mr-2 h-4 w-4" />Desactivar</Button> : null}</div> : null}</div>
             {editing ? <CatalogForm fields={fields} form={form} setForm={setForm} /> : <div className="grid gap-3 sm:grid-cols-2">{fields.map((field) => <div key={field.name} className="rounded-2xl border border-border/60 bg-background/70 p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">{field.label}</p><p className="mt-2 text-sm">{field.display ? field.display(selected?.[field.name]) : selected?.[field.name] || '-'}</p></div>)}</div>}
             {!editing && renderDetail ? renderDetail(selected) : null}
-            {editing ? <div className="flex justify-end gap-2"><Button variant="outline" onClick={discard}><Undo2 className="mr-2 h-4 w-4" />Cancelar</Button><Button onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}><Save className="mr-2 h-4 w-4" />Guardar</Button></div> : null}
+            {editing ? <>{saveError ? <p role="alert" className="text-sm text-destructive">{saveError}</p> : null}<div className="flex justify-end gap-2"><Button variant="outline" onClick={discard} disabled={saveMutation.isPending}><Undo2 className="mr-2 h-4 w-4" />Cancelar</Button><Button onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}><Save className="mr-2 h-4 w-4" />{saveMutation.isPending ? 'Guardando…' : 'Guardar'}</Button></div></> : null}
           </div>}
         </Card>
       </div>
       <Dialog open={confirmDeactivate} onClose={() => setConfirmDeactivate(false)} title={`¿Desactivar ${name}?`} description="Los registros existentes se conservan y ya no estará disponible para nuevas selecciones."><div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setConfirmDeactivate(false)}>Cancelar</Button><Button variant="destructive" disabled={deactivateMutation.isPending} onClick={() => deactivateMutation.mutate()}>Desactivar</Button></div></Dialog>
-      <Dialog open={creating} onClose={discard} title={`Nuevo ${singular.toLowerCase()}`} description="Completá los datos para incorporarlo al catálogo."><CatalogForm fields={createFields} form={form} setForm={setForm} /><div className="mt-5 flex justify-end gap-2"><Button variant="outline" onClick={discard}>Cancelar</Button><Button onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}><Save className="mr-2 h-4 w-4" />Guardar</Button></div></Dialog>
+      <Dialog open={creating} onClose={discard} title={`Nuevo ${singular.toLowerCase()}`} description="Completá los datos para incorporarlo al catálogo.">
+        <form noValidate onSubmit={(event) => { event.preventDefault(); if (!saveMutation.isPending) saveMutation.mutate(); }} aria-busy={saveMutation.isPending}>
+          <fieldset disabled={saveMutation.isPending}>
+            <CatalogForm fields={createFields} form={form} setForm={setForm} />
+            {saveError ? <p role="alert" className="mt-3 text-sm text-destructive">{saveError}</p> : null}
+            <div className="mt-5 flex justify-end gap-2"><Button type="button" variant="outline" onClick={discard}>Cancelar</Button><Button type="submit" disabled={saveMutation.isPending}><Save className="mr-2 h-4 w-4" />{saveMutation.isPending ? 'Guardando…' : 'Guardar'}</Button></div>
+          </fieldset>
+        </form>
+      </Dialog>
     </div>
   );
 };

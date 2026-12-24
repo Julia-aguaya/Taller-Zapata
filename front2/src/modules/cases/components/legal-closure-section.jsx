@@ -11,14 +11,16 @@ import { Input } from '@/shared/ui/input';
 import { ShadcnCheckbox } from '@/shared/ui/shadcn-checkbox';
 import { ShadcnSelect, ShadcnSelectContent, ShadcnSelectItem, ShadcnSelectTrigger, ShadcnSelectValue } from '@/shared/ui/shadcn-select';
 import { Textarea } from '@/shared/ui/textarea';
+import { useSaveLegalNotes } from '@/modules/cases/hooks/use-save-legal-notes';
 
 const EMPTY_EXPENSE = { concept: '', amount: '', expenseDate: '', paidByCode: 'CLIENTE' };
 const EMPTY_RECOVERABLE = { concept: '', amount: '', expectedPaymentDate: '', sumsToWorkshop: false, effectivePaymentDate: '' };
 const CLOSURE_CODES = ['PENDIENTE', 'CONCILIACION', 'SENTENCIA', 'DESISTIMIENTO'];
 const money = (value) => new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(Number(value || 0));
 
-export const LegalClosureSection = ({ caseId, legal }) => {
+export const LegalClosureSection = ({ caseId, legal, legalUnavailable = false }) => {
   const queryClient = useQueryClient();
+  const saveNotes = useSaveLegalNotes(caseId);
   const [closure, setClosure] = useState({ closedByCode: 'PENDIENTE', legalCloseDate: '', totalProceedsAmount: '', closingNotes: '' });
   const [expense, setExpense] = useState(EMPTY_EXPENSE);
   const [recoverable, setRecoverable] = useState(EMPTY_RECOVERABLE);
@@ -32,10 +34,49 @@ export const LegalClosureSection = ({ caseId, legal }) => {
   const refresh = async (key) => { await queryClient.invalidateQueries({ queryKey: ['cases', String(caseId), key] }); await queryClient.invalidateQueries({ queryKey: ['cases', String(caseId), 'financial-movements'] }); };
   const expenseMutation = useMutation({ mutationFn: () => editingExpense ? updateLegalExpense(caseId, editingExpense, { ...expense, amount: Number(expense.amount) }) : createLegalExpense(caseId, { ...expense, amount: Number(expense.amount) }), onSuccess: async () => { await refresh('legal-expenses'); setExpense(EMPTY_EXPENSE); setEditingExpense(null); setExpenseDialogOpen(false); }, onError: (error) => toast.error(error.message) });
   const deleteExpenseMutation = useMutation({ mutationFn: (id) => deleteLegalExpense(caseId, id), onSuccess: () => refresh('legal-expenses'), onError: (error) => toast.error(error.message) });
-  const recoverableMutation = useMutation({ mutationFn: () => { const payload = { ...recoverable, amount: Number(recoverable.amount), expectedPaymentDate: recoverable.expectedPaymentDate || null, effectivePaymentDate: recoverable.effectivePaymentDate || null }; return editingRecoverable ? updateLegalRecoverable(caseId, editingRecoverable, payload) : createLegalRecoverable(caseId, payload); }, onSuccess: async () => { await refresh('legal-recoverables'); setRecoverable(EMPTY_RECOVERABLE); setEditingRecoverable(null); setRecoverableDialogOpen(false); }, onError: (error) => toast.error(error.message) });
+  const recoverableMutation = useMutation({
+    mutationFn: () => {
+      const payload = { ...recoverable, concept: recoverable.concept.trim(), amount: Number(recoverable.amount), expectedPaymentDate: recoverable.expectedPaymentDate || null, effectivePaymentDate: recoverable.effectivePaymentDate || null };
+      return editingRecoverable ? updateLegalRecoverable(caseId, editingRecoverable, payload) : createLegalRecoverable(caseId, payload);
+    },
+    onSuccess: (saved) => {
+      queryClient.setQueryData(['cases', String(caseId), 'legal-recoverables'], (items = []) => items.some((item) => item.id === saved.id)
+        ? items.map((item) => item.id === saved.id ? saved : item)
+        : [...items, saved]);
+      setRecoverable(EMPTY_RECOVERABLE);
+      setEditingRecoverable(null);
+      setRecoverableDialogOpen(false);
+      // The first rubro can create the expediente; refresh it to enable the list query.
+      if (!legal) void queryClient.invalidateQueries({ queryKey: ['cases', String(caseId), 'legal'] });
+      void refresh('legal-recoverables');
+    },
+    onError: (error) => toast.error(error.message),
+  });
   const deleteRecoverableMutation = useMutation({ mutationFn: (id) => deleteLegalRecoverable(caseId, id), onSuccess: () => refresh('legal-recoverables'), onError: (error) => toast.error(error.message) });
   const definitive = closure.closedByCode !== 'PENDIENTE';
-  const saveClosure = async () => { if (definitive && (!closure.legalCloseDate || !closure.totalProceedsAmount)) { toast.error('Fecha e importe total son obligatorios para el cierre definitivo.'); return; } await saveLegalCase(caseId, { ...legal, ...closure, totalProceedsAmount: closure.totalProceedsAmount === '' ? null : Number(closure.totalProceedsAmount) }); await queryClient.invalidateQueries({ queryKey: ['cases', String(caseId), 'legal'] }); toast.success('Cierre guardado.'); };
+  const saveClosure = async () => {
+    if (legalUnavailable || saveNotes.isPending) return;
+    const amount = closure.totalProceedsAmount === '' ? null : Number(closure.totalProceedsAmount);
+    const closureChanged = closure.closedByCode !== (legal?.closedByCode ?? 'PENDIENTE')
+      || (closure.legalCloseDate || null) !== (legal?.legalCloseDate ?? null)
+      || amount !== (legal?.totalProceedsAmount == null ? null : Number(legal.totalProceedsAmount));
+    if (!closureChanged) {
+      saveNotes.mutate({ closingNotes: closure.closingNotes });
+      return;
+    }
+    if (definitive && (!closure.legalCloseDate || !closure.totalProceedsAmount)) {
+      toast.error('Fecha e importe total son obligatorios para el cierre definitivo.');
+      return;
+    }
+    try {
+      const saved = await saveLegalCase(caseId, { ...legal, ...closure, legalCloseDate: closure.legalCloseDate || null, totalProceedsAmount: amount });
+      queryClient.setQueryData(['cases', String(caseId), 'legal'], saved);
+      await queryClient.invalidateQueries({ queryKey: ['cases', String(caseId), 'legal'] });
+      toast.success('Cierre guardado.');
+    } catch (error) {
+      toast.error(error.message || 'No se pudo guardar el cierre.');
+    }
+  };
   const exportExpenses = async () => { const token = readStoredAuth()?.accessToken; if (!token) { toast.error('No hay sesión activa.'); return; } try { const response = await fetch(`/api/v1${getLegalExpensesExportUrl(caseId)}`, { headers: { Authorization: `Bearer ${token}` } }); if (!response.ok) throw new Error(); const link = document.createElement('a'); link.href = URL.createObjectURL(await response.blob()); link.download = `erogaciones-legales-${caseId}.xlsx`; link.click(); URL.revokeObjectURL(link.href); } catch { toast.error('No se pudo descargar la planilla de gastos.'); } };
   return <section className="rounded-3xl border border-border/70 bg-card p-5"><h4 className="text-sm font-semibold">Cierre, gastos y rubros</h4><section className="mt-5 rounded-2xl border border-border/60 bg-background/50 p-4" aria-label="Planilla de gastos"><div className="flex flex-wrap items-center justify-between gap-3"><h5 className="font-semibold">Planilla de gastos</h5><div className="flex gap-2"><Button size="sm" onClick={() => { setExpense(EMPTY_EXPENSE); setEditingExpense(null); setExpenseDialogOpen(true); }}><Plus className="mr-1.5 h-3.5 w-3.5" />Agregar gasto</Button><Button size="sm" variant="outline" onClick={exportExpenses}><Download className="mr-1.5 h-3.5 w-3.5" />Exportar Excel</Button></div></div><Table headers={['Concepto', 'Monto', 'Fecha', 'Abonó', 'Acciones']}>{(expensesQuery.data ?? []).map((item) => <tr key={item.id}><td>{item.concept}</td><td>{money(item.amount)}</td><td>{item.expenseDate}</td><td>{item.paidByCode}</td><td><Button size="sm" variant="ghost" aria-label={`Editar gasto ${item.concept}`} onClick={() => { setEditingExpense(item.id); setExpense({ concept: item.concept, amount: String(item.amount), expenseDate: item.expenseDate, paidByCode: item.paidByCode }); setExpenseDialogOpen(true); }}><Pencil className="h-3.5 w-3.5" /></Button><Button size="sm" variant="ghost" aria-label={`Eliminar gasto ${item.concept}`} onClick={() => deleteExpenseMutation.mutate(item.id)}><Trash2 className="h-3.5 w-3.5" /></Button></td></tr>)}</Table><div className="mt-6 border-t border-border/70 pt-6" aria-label="Datos de cierre"><div className="flex items-center justify-between"><h5 className="text-sm font-medium">Datos de cierre</h5><Button size="sm" onClick={saveClosure}><Save className="mr-1.5 h-3.5 w-3.5" />Guardar cierre</Button></div><div className="mt-3 grid gap-3 md:grid-cols-3"><Field label="Cierre por"><CodeSelect ariaLabel="Cierre por" value={closure.closedByCode} options={CLOSURE_CODES} onValueChange={(closedByCode) => setClosure((value) => ({ ...value, closedByCode }))} /></Field>{definitive ? <><Field label="Fecha de cierre"><Input aria-label="Fecha de cierre" type="date" value={closure.legalCloseDate} onChange={(event) => setClosure((value) => ({ ...value, legalCloseDate: event.target.value }))} /></Field><Field label="Importe total"><Input aria-label="Importe total" type="number" min="0" value={closure.totalProceedsAmount} onChange={(event) => setClosure((value) => ({ ...value, totalProceedsAmount: event.target.value }))} /></Field></> : null}</div></div></section><section className="mt-8 border-t border-border/70 pt-8" aria-label="Detalle de rubros"><div className="rounded-2xl border border-border/60 bg-background/50 p-4"><div className="flex items-center justify-between gap-3"><h5 className="font-semibold">Detalle de rubros</h5><Button size="sm" onClick={() => { setRecoverable(EMPTY_RECOVERABLE); setEditingRecoverable(null); setRecoverableDialogOpen(true); }}><Plus className="mr-1.5 h-3.5 w-3.5" />Agregar rubro</Button></div><Table headers={['Concepto', 'Monto', 'Pago previsto', 'Suma Taller', 'Pago efectivo', 'Movimiento', 'Acciones']}>{(recoverablesQuery.data ?? []).map((item) => <tr key={item.id}><td>{item.concept}</td><td>{money(item.amount)}</td><td>{item.expectedPaymentDate || '—'}</td><td>{item.sumsToWorkshop ? 'Sí' : 'No'}</td><td>{item.effectivePaymentDate || 'Pendiente'}</td><td>{item.financialMovementId ? `#${item.financialMovementId}` : '—'}</td><td><Button size="sm" variant="ghost" aria-label={`Editar rubro ${item.concept}`} onClick={() => { setEditingRecoverable(item.id); setRecoverable({ concept: item.concept, amount: String(item.amount), expectedPaymentDate: item.expectedPaymentDate ?? '', sumsToWorkshop: Boolean(item.sumsToWorkshop), effectivePaymentDate: item.effectivePaymentDate ?? '' }); setRecoverableDialogOpen(true); }}><Pencil className="h-3.5 w-3.5" /></Button><Button size="sm" variant="ghost" aria-label={`Eliminar rubro ${item.concept}`} onClick={() => deleteRecoverableMutation.mutate(item.id)}><Trash2 className="h-3.5 w-3.5" /></Button></td></tr>)}</Table></div></section><section className="mt-8 border-t border-border/70 pt-8" aria-label="Anotaciones"><Textarea className="min-h-20" placeholder="Anotaciones de cierre" value={closure.closingNotes} onChange={(event) => setClosure((value) => ({ ...value, closingNotes: event.target.value }))} /></section><section className="mt-8 border-t border-border/70 pt-8" aria-label="Documentación de cierre"><DocumentsSection caseId={caseId} moduleCode="LEGAL" includeHistorical={false} showCompleteAction={false} title="Documentación de cierre" categoryCodes={new Set(['CIERRE_LEGAL'])} collapsible /></section><Dialog open={expenseDialogOpen} onClose={() => { setExpenseDialogOpen(false); setExpense(EMPTY_EXPENSE); setEditingExpense(null); }} title={editingExpense ? 'Editar gasto' : 'Agregar gasto'} description="Registrá una erogación vinculada al expediente."><ExpenseForm value={expense} setValue={setExpense} editing={editingExpense} onSave={() => expenseMutation.mutate()} onCancel={() => { setExpenseDialogOpen(false); setExpense(EMPTY_EXPENSE); setEditingExpense(null); }} /></Dialog><Dialog open={recoverableDialogOpen} onClose={() => { setRecoverableDialogOpen(false); setRecoverable(EMPTY_RECOVERABLE); setEditingRecoverable(null); }} title={editingRecoverable ? 'Editar rubro' : 'Agregar rubro'} description="Registrá un rubro recuperable del expediente."><RecoverableForm value={recoverable} setValue={setRecoverable} editing={editingRecoverable} onSave={() => recoverableMutation.mutate()} onCancel={() => { setRecoverableDialogOpen(false); setRecoverable(EMPTY_RECOVERABLE); setEditingRecoverable(null); }} /></Dialog></section>;
 };

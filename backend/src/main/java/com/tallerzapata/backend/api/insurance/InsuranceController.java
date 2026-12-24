@@ -173,6 +173,12 @@ public class InsuranceController {
     @PutMapping("/cases/{caseId}/legal")
     public CaseLegalResponse upsertCaseLegal(@PathVariable Long caseId, @RequestBody CaseLegalUpsertRequest request, HttpServletRequest httpRequest) { return insuranceService.upsertCaseLegal(caseId, request, httpRequest); }
 
+    @PreAuthorize("hasAuthority('seguro.crear')")
+    @PatchMapping("/cases/{caseId}/legal/notes")
+    public CaseLegalResponse updateCaseLegalNotes(@PathVariable Long caseId, @RequestBody CaseLegalNotesUpdateRequest request, HttpServletRequest httpRequest) {
+        return insuranceService.updateCaseLegalNotes(caseId, request, httpRequest);
+    }
+
     @Operation(summary = "Listar novedades legales", description = "Devuelve las novedades legales de un caso")
     @ApiResponse(responseCode = "200", description = "OK")
     @PreAuthorize("hasAuthority('seguro.ver')")

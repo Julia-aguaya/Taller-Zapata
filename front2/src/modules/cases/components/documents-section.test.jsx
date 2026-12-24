@@ -50,6 +50,30 @@ const renderSection = (props = {}) => {
   };
 };
 
+const setupRepairDownloads = (photoCount, downloadZip) => {
+  saveStoredAuth({ accessToken: 'access-token', refreshToken: 'refresh-token' });
+  const photos = Array.from({ length: photoCount }, (_, index) => ({
+    relationId: 10 + index, documentId: 10 + index, moduleCode: 'EGRESO_DEFINITIVO', mimeType: 'image/jpeg', fileName: `reparacion-${index + 1}.jpg`,
+  }));
+  const zipPath = '/api/v1/cases/42/documents/zip';
+  const fetchMock = vi.fn((url) => {
+    if (url === '/api/v1/cases/42/documents?moduleCode=EGRESO_DEFINITIVO') return Promise.resolve(jsonResponse([
+      ...photos,
+      { relationId: 20, documentId: 20, moduleCode: 'EGRESO_DEFINITIVO', mimeType: 'video/mp4', fileName: 'reparacion.mp4' },
+      { relationId: 21, documentId: 21, moduleCode: 'EGRESO_DEFINITIVO', mimeType: 'application/pdf', fileName: 'egreso.pdf' },
+      { relationId: 22, documentId: 22, moduleCode: 'GESTION_TRAMITE', mimeType: 'image/jpeg', fileName: 'siniestro.jpg' },
+    ]));
+    if (url === '/api/v1/documents/catalogs') return Promise.resolve(jsonResponse({ categories: [] }));
+    if (url === '/api/v1/cases/42') return Promise.resolve(jsonResponse({}));
+    if (url === '/api/v1/cases/42/documents/10/download') return Promise.resolve(new Response('image'));
+    if (url.startsWith(zipPath) && downloadZip) return downloadZip();
+    return Promise.reject(new Error(`Unexpected request: ${url}`));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  renderSection({ moduleCode: 'EGRESO_DEFINITIVO', bulkPhotosOnly: true, showCompleteAction: false });
+  return { fetchMock, zipPath, photos };
+};
+
 describe('DocumentsSection', () => {
   afterEach(() => {
     session = {
@@ -59,6 +83,7 @@ describe('DocumentsSection', () => {
     clearStoredAuth();
     toast.success.mockClear();
     toast.error.mockClear();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -390,6 +415,44 @@ describe('DocumentsSection', () => {
     expect(await screen.findByRole('button', { name: /^visualizar$/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /agregar items/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^eliminar$/i })).not.toBeInTheDocument();
+  });
+
+  it.each([1, 3])('downloads only the %i repair photo(s) in one ZIP and keeps individual downloads', async (photoCount) => {
+    const clickedNames = [];
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = vi.fn().mockReturnValue('blob:download');
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function () { clickedNames.push(this.download); });
+    const { fetchMock, zipPath, photos } = setupRepairDownloads(photoCount, () => Promise.resolve(new Response('zip')));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Descargar todas' }));
+    const params = photos.map(({ documentId }) => `documentId=${documentId}`).join('&');
+    expect(fetchMock).toHaveBeenCalledWith(`${zipPath}?${params}`, { headers: { Authorization: 'Bearer access-token' } });
+    await waitFor(() => expect(clickedNames).toEqual(['fotos-reparacion-42.zip']));
+
+    const photoRow = screen.getByText('reparacion-1.jpg').closest('tr');
+    fireEvent.click(within(photoRow).getByRole('button', { name: 'Descargar' }));
+    await waitFor(() => expect(clickedNames).toEqual(['fotos-reparacion-42.zip', 'reparacion-1.jpg']));
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/cases/42/documents/10/download', expect.anything());
+  });
+
+  it('does not offer a photo ZIP when there are only videos, documents or photos from another module', async () => {
+    const { fetchMock, zipPath } = setupRepairDownloads(0);
+    expect(await screen.findByText('reparacion.mp4')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Descargar todas' })).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url]) => url.startsWith(zipPath))).toBe(false);
+  });
+
+  it.each([
+    ['an HTTP error', () => Promise.resolve(new Response(null, { status: 500 }))],
+    ['a network error', () => Promise.reject(new Error('offline'))],
+  ])('reports %s preparing the repair ZIP', async (_, downloadZip) => {
+    setupRepairDownloads(2, downloadZip);
+    fireEvent.click(await screen.findByRole('button', { name: 'Descargar todas' }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/no se pudo descargar.*todas las fotos de reparación/i)));
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Descargar todas' })).toBeEnabled();
   });
 
   it('does not offer uploads when the user cannot relate the document to the case', async () => {

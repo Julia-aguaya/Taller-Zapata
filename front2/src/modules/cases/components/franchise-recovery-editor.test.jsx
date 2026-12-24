@@ -5,6 +5,7 @@ import { FranchiseRecoveryEditor } from './franchise-recovery-editor';
 
 const navigate = vi.fn();
 let recovery = null;
+let franchise = null;
 let catalogs = { managerCodes: [], opinionCodes: [], paymentStatusCodes: [] };
 let companies = [];
 let workshop = null;
@@ -15,7 +16,7 @@ let mutations = [];
 
 vi.mock('react-router-dom', () => ({ useNavigate: () => navigate }));
 vi.mock('@tanstack/react-query', () => ({
-  useQuery: ({ queryKey }) => { let data = catalogs; if (queryKey[2] === 'franchise-recovery-obligations') data = obligations; else if (queryKey[2] === 'franchise-recovery') data = recovery; else if (queryKey[2] === 'third-party-workshop') data = workshop; else if (queryKey[2] === 'persons') data = []; else if (queryKey[0] === 'persons') data = people[queryKey[1]]; else if (queryKey[0] === 'insurance' && queryKey[1] === 'companies' && queryKey.length === 2) data = companies; else if (queryKey[0] === 'insurance' && queryKey[3] === 'contacts') data = contacts; return { data }; },
+  useQuery: ({ queryKey }) => { let data = catalogs; if (queryKey[2] === 'franchise-recovery-obligations') data = obligations; else if (queryKey[2] === 'franchise-recovery') data = recovery; else if (queryKey[2] === 'franchise') data = franchise; else if (queryKey[2] === 'third-party-workshop') data = workshop; else if (queryKey[2] === 'persons') data = []; else if (queryKey[0] === 'persons') data = people[queryKey[1]]; else if (queryKey[0] === 'insurance' && queryKey[1] === 'companies' && queryKey.length === 2) data = companies; else if (queryKey[0] === 'insurance' && queryKey[3] === 'contacts') data = contacts; return { data }; },
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
   useMutation: () => {
     const mutation = { isPending: false, mutate: vi.fn() };
@@ -31,6 +32,7 @@ describe('FranchiseRecoveryEditor associated folder', () => {
   beforeEach(() => {
     navigate.mockReset();
     recovery = null;
+    franchise = null;
     catalogs = { managerCodes: [], opinionCodes: [], paymentStatusCodes: [] };
     companies = [];
     workshop = null;
@@ -96,6 +98,54 @@ describe('FranchiseRecoveryEditor associated folder', () => {
     expect(screen.getByLabelText('Datos del seguro')).toHaveTextContent('Datos traídos de la carpeta asociada CAR-042');
     expect(screen.getAllByRole('option', { name: 'Aseguradora del Sur' }).length).toBeGreaterThan(0);
     expect(screen.queryByText('91')).not.toBeInTheDocument();
+  });
+
+  it('prefills the linked franchise, allows an override, and prefers the saved amount after reopening', () => {
+    recovery = { id: 7, baseCaseId: 42, baseFolderCode: 'CAR-042', recoveryAmount: null };
+    franchise = { franchiseAmount: 1200.50, recoveryAmount: 300 };
+    const view = render(<FranchiseRecoveryEditor caseId="7" caseDetail={{}} />);
+    const amount = screen.getByRole('spinbutton', { name: 'Monto a recuperar' });
+    expect(amount).toHaveValue(1200.50);
+    expect(amount).not.toHaveAttribute('readonly');
+    fireEvent.change(amount, { target: { value: '950.25' } });
+    franchise = { franchiseAmount: 2000 };
+    view.rerender(<FranchiseRecoveryEditor caseId="7" caseDetail={{}} />);
+    expect(amount).toHaveValue(950.25);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Guardar', exact: true })[0]);
+    expect(mutations.some(({ mutate }) => mutate.mock.calls.some(([payload]) => payload?.recoveryAmount === 950.25))).toBe(true);
+
+    view.unmount();
+    recovery = { ...recovery, recoveryAmount: 950.25 };
+    render(<FranchiseRecoveryEditor caseId="7" caseDetail={{}} />);
+    expect(screen.getByRole('spinbutton', { name: 'Monto a recuperar' })).toHaveValue(950.25);
+  });
+
+  it('leaves missing amounts blank and can explicitly save zero without falling back to the linked amount', () => {
+    recovery = { id: 7, baseCaseId: 42, baseFolderCode: 'CAR-042', recoveryAmount: null };
+    const view = render(<FranchiseRecoveryEditor caseId="7" caseDetail={{}} />);
+    const amount = screen.getByRole('spinbutton', { name: 'Monto a recuperar' });
+    expect(amount).toHaveValue(null);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Guardar', exact: true })[0]);
+    expect(mutations[0].mutate).toHaveBeenCalledWith(expect.objectContaining({ recoveryAmount: null }));
+    fireEvent.change(amount, { target: { value: '0' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Guardar', exact: true })[0]);
+    expect(mutations.some(({ mutate }) => mutate.mock.calls.some(([payload]) => payload?.recoveryAmount === 0))).toBe(true);
+    view.unmount();
+    recovery = { ...recovery, recoveryAmount: 0 };
+    franchise = { franchiseAmount: 500 };
+    render(<FranchiseRecoveryEditor caseId="7" caseDetail={{}} />);
+    expect(screen.getByRole('spinbutton', { name: 'Monto a recuperar' })).toHaveValue(0);
+  });
+
+  it('preserves the saved lawyer when the manager catalog loads after the recovery', () => {
+    recovery = { id: 7, managerCode: 'ABOGADO', baseCaseId: 42, baseFolderCode: 'CAR-042' };
+    const { rerender } = render(<FranchiseRecoveryEditor caseId="7" caseDetail={{}} />);
+    catalogs = { ...catalogs, managerCodes: [{ code: 'TALLER', name: 'Taller' }, { code: 'ABOGADO', name: 'Abogado' }] };
+    rerender(<FranchiseRecoveryEditor caseId="7" caseDetail={{}} />);
+
+    expect(screen.getByLabelText('Gestiona')).toHaveValue('ABOGADO');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Guardar', exact: true })[0]);
+    expect(mutations.some(({ mutate }) => mutate.mock.calls.some(([payload]) => payload?.managerCode === 'ABOGADO'))).toBe(true);
   });
 
   it('allows saving third-party claim data without requiring the insurer company', async () => {

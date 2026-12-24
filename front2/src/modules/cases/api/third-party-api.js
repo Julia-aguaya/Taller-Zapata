@@ -10,6 +10,7 @@ export const getThirdPartyWorkshop = (caseId) => requestJson(`${casePath(caseId)
 export const saveThirdPartyWorkshop = (caseId, payload) => requestJson(`${casePath(caseId)}/third-party-workshop`, { method: 'PUT', body: JSON.stringify(payload) });
 export const getLegalCase = (caseId) => requestJson(`${casePath(caseId)}/legal`);
 export const saveLegalCase = (caseId, payload) => requestJson(`${casePath(caseId)}/legal`, { method: 'PUT', body: JSON.stringify(payload) });
+export const saveLegalNotes = (caseId, payload) => requestJson(`${casePath(caseId)}/legal/notes`, { method: 'PATCH', body: JSON.stringify(payload) });
 export const getLegalNews = (caseId) => requestJson(`${casePath(caseId)}/legal-news`);
 export const createLegalNews = (caseId, payload) => requestJson(`${casePath(caseId)}/legal-news`, { method: 'POST', body: JSON.stringify(payload) });
 export const updateLegalNews = (caseId, newsId, payload) => requestJson(`${casePath(caseId)}/legal-news/${newsId}`, { method: 'PUT', body: JSON.stringify(payload) });

@@ -321,6 +321,21 @@ describe('CaseWorkspacePage UI', () => {
     expect(screen.getByTestId('task-agenda')).toHaveAttribute('data-branch-id', '9');
   });
 
+  it.each([
+    ['2026-08-20T09:45:00', '20/08/2026 · 09:45'],
+    ['2026-08-20', '20/08/2026'],
+    [null, 'Sin registrar'],
+  ])('muestra el egreso %s sin usar la fecha de cierre', async (outcomeAt, expected) => {
+    await renderPage({
+      ...baseWorkspace,
+      latestOutcome: outcomeAt ? { outcomeAt } : null,
+      caseDetail: { ...baseWorkspace.caseDetail, closedAt: '2026-08-27T12:00:00Z' },
+    });
+
+    expect(screen.getByText('Egreso (salida efectiva)').nextElementSibling.textContent).toBe(expected);
+    expect(screen.getByText(/Cerrada el .*27.*2026/)).toBeInTheDocument();
+  });
+
   it('muestra la documentación cargable solo en Resumen Particular y conserva el orden del resumen', async () => {
     const particularPage = await renderPage({
       ...baseWorkspace,

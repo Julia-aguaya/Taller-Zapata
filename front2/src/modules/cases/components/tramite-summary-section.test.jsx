@@ -4,11 +4,12 @@ import { TramiteSummarySection } from './tramite-summary-section';
 
 const requestJson = vi.fn();
 const invalidateQueries = vi.fn();
+let daysInProcess;
 
 vi.mock('@tanstack/react-query', () => ({
   useQuery: ({ queryKey }) => ({
     data: queryKey[2] === 'incident'
-      ? { incidentDate: '2026-04-20', prescriptionDate: '2027-04-20' }
+      ? { incidentDate: '2026-04-20', prescriptionDate: '2027-04-20', daysInProcess }
       : { version: 5, presentedAt: '2026-04-21' },
   }),
   useMutation: ({ mutationFn, onSuccess }) => ({
@@ -21,7 +22,10 @@ vi.mock('@tanstack/react-query', () => ({
 vi.mock('@/shared/api/http-client', () => ({ requestJson: (...args) => requestJson(...args) }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  daysInProcess = undefined;
+  vi.clearAllMocks();
+});
 
 describe('TramiteSummarySection TODO_RIESGO', () => {
   it('preserves and submits the client prescription date with the incident payload', async () => {
@@ -48,6 +52,14 @@ describe('TramiteSummarySection TODO_RIESGO', () => {
 });
 
 describe('TramiteSummarySection GRANIZO', () => {
+  it.each([[12, '12'], [0, '0'], [null, '—']])('shows the API days value %s without recalculating it', (value, expected) => {
+    daysInProcess = value;
+    render(<TramiteSummarySection caseId="42" caseTypeCode="GRANIZO" />);
+
+    expect(screen.getByText('Días tramitados').nextElementSibling).toHaveTextContent(expected);
+    expect(screen.getByText('Días tramitados').closest('.grid')).toContainElement(screen.getByLabelText('Fecha del hecho'));
+  });
+
   it('sends only the changed incident data and preserves the server-owned one-year prescription', async () => {
     requestJson.mockResolvedValue({});
     render(<TramiteSummarySection caseId="42" caseTypeCode="GRANIZO" />);

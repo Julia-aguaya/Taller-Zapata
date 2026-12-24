@@ -50,7 +50,6 @@ export const GestionTramiteEditor = ({ caseId, caseDetail, budget, nroCleas, set
       {/* 2. Datos del seguro */}
       <InsuranceDataSection caseId={caseId} caseDetail={caseDetail} />
 
-       {/* GRANIZO only needs the backend-owned incident date and prescription. */}
        {!isGranizo ? <ClaimDataSection caseId={caseId} /> : null}
 
       {/* 4. Franquicia (no aplica para GRANIZO) */}

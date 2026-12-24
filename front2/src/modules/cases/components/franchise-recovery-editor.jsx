@@ -97,6 +97,13 @@ export const FranchiseRecoveryEditor = ({ caseId, caseDetail, onSaved }) => {
   const recovery = recoveryQuery.data;
   const obligations = obligationsQuery.data ?? [];
   const baseCaseId = recovery?.baseCaseId;
+  const [selectedBaseCaseId, setSelectedBaseCaseId] = useState(baseCaseId ? String(baseCaseId) : '');
+  const franchiseSourceId = baseCaseId ?? selectedBaseCaseId;
+  const baseFranchiseQuery = useQuery({
+    queryKey: ['cases', String(franchiseSourceId), 'franchise'],
+    queryFn: () => requestJson(`/cases/${franchiseSourceId}/franchise`),
+    enabled: Boolean(franchiseSourceId),
+  });
   const baseInsuranceQuery = useQuery({ queryKey: ['cases', String(baseCaseId), 'insurance'], queryFn: () => requestJson(`/cases/${baseCaseId}/insurance`), enabled: Boolean(baseCaseId) });
   const baseIncidentQuery = useQuery({ queryKey: ['cases', String(baseCaseId), 'incident'], queryFn: () => requestJson(`/cases/${baseCaseId}/incident`), enabled: Boolean(baseCaseId) });
   const baseThirdPartyQuery = useQuery({ queryKey: ['cases', String(baseCaseId), 'third-party'], queryFn: () => getThirdParty(baseCaseId), enabled: Boolean(baseCaseId) });
@@ -111,7 +118,9 @@ export const FranchiseRecoveryEditor = ({ caseId, caseDetail, onSaved }) => {
 
   const mutation = useMutation({
     mutationFn: (payload) => requestJson(`/cases/${caseId}/franchise-recovery`, { method: 'PUT', body: JSON.stringify(payload) }),
-    onSuccess: () => {
+    onSuccess: (saved) => {
+      queryClient.setQueryData(['cases', String(caseId), 'franchise-recovery'], saved);
+      setRecoveryAmountDraft(null);
       queryClient.invalidateQueries({ queryKey: ['cases', String(caseId), 'franchise-recovery'] });
       queryClient.invalidateQueries({ queryKey: ['cases', String(caseId), 'workspace'] });
       toast.success('Recupero guardado.');
@@ -121,21 +130,23 @@ export const FranchiseRecoveryEditor = ({ caseId, caseDetail, onSaved }) => {
   });
 
   const [enablesRepair, setEnablesRepair] = useState(recovery?.enablesRepair ? 'SI' : 'NO');
+  const [managerCode, setManagerCode] = useState(recovery?.managerCode ?? '');
   const [recoversClient, setRecoversClient] = useState(recovery?.recoversClient ? 'SI' : 'NO');
   const [dictamen, setDictamen] = useState(recovery?.opinionCode ?? '');
   const [agreedAmount, setAgreedAmount] = useState(recovery?.agreedAmount ?? '');
-  const [recoveryAmount, setRecoveryAmount] = useState(recovery?.recoveryAmount ?? '');
+  const [recoveryAmountDraft, setRecoveryAmountDraft] = useState(null);
+  const recoveryAmount = recoveryAmountDraft ?? recovery?.recoveryAmount ?? baseFranchiseQuery.data?.franchiseAmount ?? '';
   const [clientAmount, setClientAmount] = useState(recovery?.clientAmount ?? '');
   const [incidentDate, setIncidentDate] = useState(recovery?.incidentDate ?? '');
   const [presentedAt, setPresentedAt] = useState(recovery?.presentedAt ?? '');
-  const [selectedBaseCaseId, setSelectedBaseCaseId] = useState(recovery?.baseCaseId ? String(recovery.baseCaseId) : '');
+
+  useEffect(() => { setManagerCode(recovery?.managerCode ?? ''); }, [caseId, recovery?.managerCode]);
 
   useEffect(() => {
     setEnablesRepair(recovery?.enablesRepair ? 'SI' : 'NO');
     setRecoversClient(recovery?.recoversClient ? 'SI' : 'NO');
     setDictamen(recovery?.opinionCode ?? '');
     setAgreedAmount(recovery?.agreedAmount ?? '');
-    setRecoveryAmount(recovery?.recoveryAmount ?? '');
     setClientAmount(recovery?.clientAmount ?? '');
     setIncidentDate(recovery?.incidentDate ?? '');
     setPresentedAt(recovery?.presentedAt ?? '');
@@ -150,20 +161,21 @@ export const FranchiseRecoveryEditor = ({ caseId, caseDetail, onSaved }) => {
 
   const handleSave = () => {
     const form = document.getElementById('franchise-recovery-form');
+    if (!form.elements.namedItem('recoveryAmount').reportValidity()) return;
     const fd = new FormData(form);
     const habilitado = fd.get('enablesRepair') === 'SI';
     const recuperaCliente = culpaCompartida || (!habilitado && fd.get('recoversClient') === 'SI');
 
     const includesParts = fd.get('includesParts');
     mutation.mutate({
-      managerCode: fd.get('managerCode') || null,
+      managerCode: managerCode || null,
       baseCaseId: recovery?.baseCaseId ?? (selectedBaseCaseId ? Number(selectedBaseCaseId) : null),
       baseFolderCode: recovery?.baseFolderCode ?? null,
       incidentDate: incidentDate || null,
       presentedAt: presentedAt || null,
       opinionCode: fd.get('opinionCode') || null,
       agreedAmount: toAmount(fd.get('agreedAmount')) || null,
-      recoveryAmount: toAmount(fd.get('recoveryAmount')) || null,
+      recoveryAmount: recoveryAmount === '' ? null : toRecover,
       enablesRepair: habilitado,
       recoversClient: recuperaCliente,
       clientAmount: recuperaCliente ? (toAmount(clientAmount) || null) : null,
@@ -192,7 +204,7 @@ export const FranchiseRecoveryEditor = ({ caseId, caseDetail, onSaved }) => {
           </div>
           <h4 className="text-sm font-semibold">Recupero de franquicia</h4>
         </div>
-        <Button size="sm" onClick={handleSave} disabled={mutation.isPending}><Save className="mr-1.5 h-3.5 w-3.5" />Guardar</Button>
+        <Button size="sm" onClick={handleSave} disabled={mutation.isPending || recoveryQuery.isLoading || recoveryQuery.isError || (recoveryAmount === '' && baseFranchiseQuery.isLoading)}><Save className="mr-1.5 h-3.5 w-3.5" />Guardar</Button>
       </div>
 
       {recovery?.baseCaseId && recovery?.baseFolderCode ? (
@@ -236,13 +248,13 @@ export const FranchiseRecoveryEditor = ({ caseId, caseDetail, onSaved }) => {
               {recovery?.baseCaseId ? <Input aria-label="Carpeta asociada" readOnly value={`${recovery.baseFolderCode} · ${recovery.baseFolderName ?? 'Todo Riesgo'}`} /> : <select aria-label="Carpeta asociada" value={selectedBaseCaseId} onChange={(event) => setSelectedBaseCaseId(event.target.value)} className={selectClass}><option value="">Sin carpeta asociada</option>{(todoRiesgoCasesQuery.data?.content ?? []).map((item) => <option key={item.id} value={item.id}>{item.folderCode} · {item.principalCustomerName ?? 'Todo Riesgo'}</option>)}</select>}
             </Field>
             <Field label="Dictamen"><select aria-label="Dictamen" name="opinionCode" value={dictamen} onChange={(e) => setDictamen(e.target.value)} className={selectClass}><option value="">—</option>{opinionCodes.map((o) => (<option key={o.code} value={o.code}>{o.name || o.code}</option>))}</select></Field>
-            <Field label="Gestiona"><select aria-label="Gestiona" name="managerCode" defaultValue={recovery?.managerCode ?? ''} className={selectClass}><option value="">—</option>{managerCodes.map((m) => (<option key={m.code} value={m.code}>{m.name || m.code}</option>))}</select></Field>
+            <Field label="Gestiona"><select aria-label="Gestiona" name="managerCode" value={managerCode} onChange={(event) => setManagerCode(event.target.value)} className={selectClass}><option value="">—</option>{managerCode && !managerCodes.some((entry) => entry.code === managerCode) ? <option value={managerCode}>{managerCode === 'ABOGADO' ? 'Abogado' : managerCode === 'TALLER' ? 'Taller' : managerCode}</option> : null}{managerCodes.map((m) => (<option key={m.code} value={m.code}>{m.name || m.code}</option>))}</select></Field>
           </div>
         </section>
         <RecoveryInsuranceDataSection caseId={caseId} associatedFolderCode={recovery?.baseFolderCode} />
-        <ThirdPartyWorkshopIncidentSection caseId={caseId} />
+        <ThirdPartyWorkshopIncidentSection caseId={caseId} reuseRegisteredVehicle />
         <DocumentsSection caseId={caseId} moduleCode="GESTION_TRAMITE" originCode="GESTION_TRAMITE" includeHistorical={false} title="Documentación" showCompleteAction showAllCategories editableMetadata />
-        <section className="rounded-2xl border border-border/70 p-4" aria-label="Tramitación"><h5 className="text-sm font-semibold">Tramitación</h5><p className="mt-1 text-xs text-muted-foreground">Fecha presentado y Dictamen se administran en Datos generales.</p><div className="mt-4 grid gap-3 md:grid-cols-3"><Field label="Monto a recuperar"><Input aria-label="Monto a recuperar" readOnly value={recoveryAmount} /></Field><Field label="Habilita reparación"><select name="enablesRepair" aria-label="Habilita reparación" value={enablesRepair} onChange={(e) => setEnablesRepair(e.target.value)} className={selectClass}><option value="NO">No</option><option value="SI">Sí</option></select></Field><Field label="Cotización"><select name="quotationStatusCode" aria-label="Cotización" defaultValue={recovery?.quotationStatusCode ?? ''} className={selectClass}><option value="">—</option><option value="PENDIENTE">Pendiente</option><option value="ENVIADA">Enviada</option><option value="ACEPTADA">Aceptada</option><option value="RECHAZADA">Rechazada</option></select></Field><Field label="Fecha cotización"><Input name="quotationDate" aria-label="Fecha cotización" type="date" defaultValue={recovery?.quotationDate ?? ''} /></Field><Field label="Monto acordado"><Input name="agreedAmount" aria-label="Monto acordado" type="number" min="0" step="0.01" value={agreedAmount} onChange={(e) => setAgreedAmount(e.target.value)} /></Field>{enablesRepair === 'SI' ? <><Field label="Derivado a inspección"><Input name="inspectionForwardedAt" aria-label="Derivado a inspección" type="date" defaultValue={recovery?.inspectionForwardedAt ?? ''} /></Field><Field label="Fecha inspección"><Input name="inspectionDate" aria-label="Fecha inspección" type="date" defaultValue={recovery?.inspectionDate ?? ''} /></Field><Field label="Modalidad"><select name="modalityCode" aria-label="Modalidad" defaultValue={recovery?.modalityCode ?? ''} className={selectClass}><option value="">—</option><option value="PRESENCIAL">Presencial</option><option value="FOTOS">Fotos</option><option value="OTRO">Otro</option></select></Field><Field label="Lleva repuestos"><select name="includesParts" aria-label="Lleva repuestos" defaultValue={recovery?.includesParts ? 'SI' : 'NO'} className={selectClass}><option value="NO">No</option><option value="SI">Sí</option></select></Field><Field label="Repara vehículo"><select name="repairsVehicle" aria-label="Repara vehículo" defaultValue={recovery?.repairsVehicle ? 'SI' : 'NO'} className={selectClass}><option value="NO">No</option><option value="SI">Sí</option></select></Field><Field label="Provee repuestos"><select name="partsProvisionModeCode" aria-label="Provee repuestos" defaultValue={recovery?.partsProvisionModeCode ?? ''} className={selectClass}><option value="">—</option><option value="COMPANIA">Compañía</option><option value="TALLER">Taller</option><option value="CLIENTE">Cliente</option></select></Field></> : null}</div></section>
+        <section className="rounded-2xl border border-border/70 p-4" aria-label="Tramitación"><h5 className="text-sm font-semibold">Tramitación</h5><p className="mt-1 text-xs text-muted-foreground">Fecha presentado y Dictamen se administran en Datos generales.</p><div className="mt-4 grid gap-3 md:grid-cols-3"><Field label="Monto a recuperar"><Input aria-label="Monto a recuperar" name="recoveryAmount" type="number" min="0" step="0.01" value={recoveryAmount} disabled={mutation.isPending} onChange={(event) => setRecoveryAmountDraft(event.target.value)} /></Field><Field label="Habilita reparación"><select name="enablesRepair" aria-label="Habilita reparación" value={enablesRepair} onChange={(e) => setEnablesRepair(e.target.value)} className={selectClass}><option value="NO">No</option><option value="SI">Sí</option></select></Field><Field label="Cotización"><select name="quotationStatusCode" aria-label="Cotización" defaultValue={recovery?.quotationStatusCode ?? ''} className={selectClass}><option value="">—</option><option value="PENDIENTE">Pendiente</option><option value="ENVIADA">Enviada</option><option value="ACEPTADA">Aceptada</option><option value="RECHAZADA">Rechazada</option></select></Field><Field label="Fecha cotización"><Input name="quotationDate" aria-label="Fecha cotización" type="date" defaultValue={recovery?.quotationDate ?? ''} /></Field><Field label="Monto acordado"><Input name="agreedAmount" aria-label="Monto acordado" type="number" min="0" step="0.01" value={agreedAmount} onChange={(e) => setAgreedAmount(e.target.value)} /></Field>{enablesRepair === 'SI' ? <><Field label="Derivado a inspección"><Input name="inspectionForwardedAt" aria-label="Derivado a inspección" type="date" defaultValue={recovery?.inspectionForwardedAt ?? ''} /></Field><Field label="Fecha inspección"><Input name="inspectionDate" aria-label="Fecha inspección" type="date" defaultValue={recovery?.inspectionDate ?? ''} /></Field><Field label="Modalidad"><select name="modalityCode" aria-label="Modalidad" defaultValue={recovery?.modalityCode ?? ''} className={selectClass}><option value="">—</option><option value="PRESENCIAL">Presencial</option><option value="FOTOS">Fotos</option><option value="OTRO">Otro</option></select></Field><Field label="Lleva repuestos"><select name="includesParts" aria-label="Lleva repuestos" defaultValue={recovery?.includesParts ? 'SI' : 'NO'} className={selectClass}><option value="NO">No</option><option value="SI">Sí</option></select></Field><Field label="Repara vehículo"><select name="repairsVehicle" aria-label="Repara vehículo" defaultValue={recovery?.repairsVehicle ? 'SI' : 'NO'} className={selectClass}><option value="NO">No</option><option value="SI">Sí</option></select></Field><Field label="Provee repuestos"><select name="partsProvisionModeCode" aria-label="Provee repuestos" defaultValue={recovery?.partsProvisionModeCode ?? ''} className={selectClass}><option value="">—</option><option value="COMPANIA">Compañía</option><option value="TALLER">Taller</option><option value="CLIENTE">Cliente</option></select></Field></> : null}</div></section>
         <div className="grid gap-x-6 gap-y-3 md:grid-cols-3">
           <Field label="Habilita reparación">
             <select name="enablesRepair" value={enablesRepair} onChange={(e) => setEnablesRepair(e.target.value)} className={selectClass}>
@@ -253,9 +265,6 @@ export const FranchiseRecoveryEditor = ({ caseId, caseDetail, onSaved }) => {
 
           <Field label="Monto acordado">
             <Input name="agreedAmount" type="number" min="0" step="0.01" value={agreedAmount} onChange={(e) => setAgreedAmount(e.target.value)} placeholder="500000" />
-          </Field>
-          <Field label="Monto a recuperar">
-            <Input name="recoveryAmount" type="number" min="0" step="0.01" value={recoveryAmount} onChange={(e) => setRecoveryAmount(e.target.value)} placeholder="500000" />
           </Field>
         </div>
 

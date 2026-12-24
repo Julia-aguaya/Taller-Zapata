@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -277,6 +277,25 @@ describe('management pages', () => {
     expect(screen.getByRole('button', { name: /nuevo/i })).toBeInTheDocument();
     renderWithQuery(<ManagementProvidersPage />);
     expect(await screen.findByText('Proveedores')).toBeInTheDocument();
+  });
+
+  it('permite reintentar el alta de proveedor y abre el detalle aunque el listado siga cargando', async () => {
+    const user = userEvent.setup();
+    const provider = { id: 21, name: 'Repuestos de Rosario', active: true };
+    mockCatalogList.mockResolvedValueOnce([]).mockImplementation(() => new Promise(() => {}));
+    mockCatalogCreate.mockRejectedValueOnce(new Error('El servidor no respondió')).mockResolvedValueOnce(provider);
+    mockCatalogGet.mockResolvedValue(provider);
+    renderWithQuery(<ManagementProvidersPage />);
+    await screen.findByText('Sin resultados');
+    await user.click(screen.getByRole('button', { name: 'Nuevo' }));
+    const dialog = screen.getByRole('dialog', { name: 'Nuevo proveedor' });
+    await user.type(within(dialog).getByLabelText('Nombre *'), provider.name);
+    await user.click(within(dialog).getByRole('button', { name: 'Guardar' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('El servidor no respondió');
+    expect(within(dialog).getByLabelText('Nombre *')).toHaveValue(provider.name);
+    await user.click(within(dialog).getByRole('button', { name: 'Guardar' }));
+    expect(await screen.findByRole('heading', { name: provider.name })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Nuevo proveedor' })).not.toBeInTheDocument();
   });
 
   it('crea aseguradoras únicamente con nombre y conserva los campos de edición', async () => {

@@ -4,6 +4,7 @@ import com.tallerzapata.backend.api.insurance.*;
 import com.tallerzapata.backend.application.casefile.CaseAuditService;
 import com.tallerzapata.backend.application.casefile.DocumentationWorkflowStateService;
 import com.tallerzapata.backend.application.casefile.InsuranceRepairCasePolicy;
+import com.tallerzapata.backend.application.casefile.LawyerThirdPartyOwnership;
 import com.tallerzapata.backend.application.casefile.todoriskstate.TodoRiesgoEffectiveStateRecalculator;
 import com.tallerzapata.backend.application.common.ConflictException;
 import com.tallerzapata.backend.application.common.DomainConflictException;
@@ -113,6 +114,8 @@ public class InsuranceService {
     private final LesionadoEsTypeRepository lesionadoEsTypeRepository;
     @Autowired
     private LawyerThirdPartyIncidentRepository lawyerThirdPartyIncidentRepository;
+    @Autowired
+    private LawyerThirdPartyOwnership lawyerThirdPartyOwnership;
     private final DocumentationWorkflowStateService documentationWorkflowStateService;
 
     private static final String ADMIN_ROLE_CODE = "ROLE_ADMIN";
@@ -554,13 +557,16 @@ public class InsuranceService {
     @Transactional
     public CaseThirdPartyWorkshopResponse upsertCaseThirdPartyWorkshop(Long caseId, CaseThirdPartyWorkshopUpsertRequest request, HttpServletRequest httpRequest) {
         AuthenticatedUser currentUser = currentUserService.requireCurrentUser();
-        CaseEntity caseEntity = requireCase(caseId);
+        CaseEntity caseEntity = requireCaseForUpdate(caseId);
         requireThirdPartyWorkshop(caseEntity);
         accessControlService.requireCaseAccess(currentUser, caseEntity, "seguro.crear");
         if (request.thirdPartyCompanyId() != null) requireCompany(request.thirdPartyCompanyId());
         if ((request.processorPersonId() != null || request.newProcessor() != null || request.inspectorPersonId() != null || request.newInspector() != null) && request.thirdPartyCompanyId() == null) throw new ConflictException("La compania del tercero es obligatoria para asignar contactos");
         if (request.thirdPartyVehicleId() != null && !vehicleRepository.existsById(request.thirdPartyVehicleId())) throw new ResourceNotFoundException("No existe el vehiculo " + request.thirdPartyVehicleId());
         if (request.driverPersonId() != null && request.thirdPartyVehicleId() == null) throw new ConflictException("El conductor requiere un vehiculo de tercero");
+        if (insuranceRepairCasePolicy.isThirdPartyLawyerClaim(caseTypeCode(caseEntity))) {
+            lawyerThirdPartyOwnership.validateWorkshopVehicleLink(caseId, request.thirdPartyVehicleId());
+        }
 
         WorkshopContact processor = resolveWorkshopContact(caseId, request.thirdPartyCompanyId(), request.processorPersonId(), request.newProcessor(), "TRAMITADOR");
         WorkshopContact inspector = resolveWorkshopContact(caseId, request.thirdPartyCompanyId(), request.inspectorPersonId(), request.newInspector(), "INSPECTOR");
@@ -594,29 +600,15 @@ public class InsuranceService {
     @Transactional
     public LawyerThirdPartyIncidentResponse upsertLawyerThirdPartyIncident(Long caseId, LawyerThirdPartyIncidentUpsertRequest request, HttpServletRequest httpRequest) {
         AuthenticatedUser currentUser = currentUserService.requireCurrentUser();
-        CaseEntity caseEntity = requireCase(caseId);
+        CaseEntity caseEntity = requireCaseForUpdate(caseId);
         requireLawyerThirdPartyClaim(caseEntity);
         accessControlService.requireCaseAccess(currentUser, caseEntity, "seguro.crear");
-        validateLawyerThirdPartyOwnershipPercentage(caseId, request.ownershipPercentage());
+        lawyerThirdPartyOwnership.validateIncident(caseId, request.thirdPartyPlate(), request.ownershipPercentage());
         LawyerThirdPartyIncidentEntity entity = lawyerThirdPartyIncidentRepository.findByCaseId(caseId).orElseGet(LawyerThirdPartyIncidentEntity::new);
         entity.setCaseId(caseId); entity.setThirdPartyPlate(blankToNull(request.thirdPartyPlate())); entity.setThirdPartyMake(blankToNull(request.thirdPartyMake())); entity.setThirdPartyModel(blankToNull(request.thirdPartyModel())); entity.setDriverName(blankToNull(request.driverName())); entity.setDriverDni(blankToNull(request.driverDni())); entity.setDriverAddress(blankToNull(request.driverAddress())); entity.setDriverIsOwner(request.driverIsOwner()); entity.setOwnerName(blankToNull(request.ownerName())); entity.setOwnerDni(blankToNull(request.ownerDni())); entity.setOwnerAddress(blankToNull(request.ownerAddress())); entity.setOwnershipPercentage(request.ownershipPercentage());
         entity = lawyerThirdPartyIncidentRepository.save(entity);
         caseAuditService.register(currentUser.id(), caseId, "caso_terceros_abogado_siniestro", entity.getId(), "upsert_siniestro_tercero_abogado", null, caseAuditService.toJson(CaseAuditService.auditMap("thirdPartyPlate", entity.getThirdPartyPlate(), "driverIsOwner", entity.getDriverIsOwner())), caseAuditService.toJson(Map.of("domain", "seguros")), httpRequest);
         return toLawyerThirdPartyIncidentResponse(entity);
-    }
-
-    private void validateLawyerThirdPartyOwnershipPercentage(Long caseId, Integer primaryOwnershipPercentage) {
-        if (primaryOwnershipPercentage != null && (primaryOwnershipPercentage < 0 || primaryOwnershipPercentage > 100)) {
-            throw new ConflictException("El porcentaje de titularidad debe estar entre 0 y 100");
-        }
-        int linkedOwnershipPercentage = casePersonRepository.findByCaseIdAndCaseRoleCodeOrderByIdAsc(caseId, "TITULAR").stream()
-                .map(CasePersonEntity::getRegistryOwnershipPercentage)
-                .filter(percentage -> percentage != null)
-                .reduce(0, Integer::sum);
-        int totalOwnershipPercentage = (primaryOwnershipPercentage == null ? 0 : primaryOwnershipPercentage) + linkedOwnershipPercentage;
-        if (totalOwnershipPercentage > 100) {
-            throw new ConflictException("La titularidad registrada del vehiculo supera el 100%");
-        }
     }
 
     /**
@@ -704,7 +696,7 @@ public class InsuranceService {
     @Transactional
     public CaseLegalResponse upsertCaseLegal(Long caseId, CaseLegalUpsertRequest request, HttpServletRequest httpRequest) {
         AuthenticatedUser currentUser = currentUserService.requireCurrentUser();
-        CaseEntity caseEntity = requireCase(caseId);
+        CaseEntity caseEntity = requireCaseForUpdate(caseId);
         requireLegalAllowed(caseEntity);
         accessControlService.requireCaseAccess(currentUser, caseEntity, "seguro.crear");
         CaseLegalEntity entity = caseLegalRepository.findByCaseId(caseId).orElseGet(CaseLegalEntity::new);
@@ -726,6 +718,8 @@ public class InsuranceService {
         // repair-workflow state already chosen by the user.
         if (request.repairsVehicle() != null) {
             entity.setRepairsVehicle(request.repairsVehicle());
+        } else if (entity.getId() == null) {
+            entity.setRepairsVehicle(true);
         }
         String closureCode = normalizedOptionalCode(request.closedByCode());
         entity.setClosedByCode(closureCode);
@@ -734,15 +728,34 @@ public class InsuranceService {
             entity.setLegalCloseDate(request.legalCloseDate());
             entity.setTotalProceedsAmount(scale(request.totalProceedsAmount()));
         }
-        entity.setObservations(blankToNull(request.observations()));
-        entity.setClosingNotes(blankToNull(request.closingNotes()));
+        if (request.observations() != null) entity.setObservations(blankToNull(request.observations()));
+        if (request.closingNotes() != null) entity.setClosingNotes(blankToNull(request.closingNotes()));
         entity = caseLegalRepository.save(entity);
         if (request.repairsVehicle() != null && insuranceRepairCasePolicy.isThirdPartyClaim(caseTypeCode(caseEntity))) {
             // Reclamo de terceros: "Repara vehiculo = NO" anula la gestion de reparacion.
             // Solo aplica con decision explicita (null = no cambia nada).
             syncThirdPartyRepairSuppression(caseId, !Boolean.TRUE.equals(request.repairsVehicle()));
         }
-        caseAuditService.register(currentUser.id(), caseId, "caso_legal", entity.getId(), "upsert_caso_legal", null, caseAuditService.toJson(Map.of("processorCode", entity.getProcessorCode(), "claimantCode", entity.getClaimantCode())), caseAuditService.toJson(Map.of("domain", "seguros")), httpRequest);
+        caseAuditService.register(currentUser.id(), caseId, "caso_legal", entity.getId(), "upsert_caso_legal", null, caseAuditService.toJson(CaseAuditService.auditMap("processorCode", entity.getProcessorCode(), "claimantCode", entity.getClaimantCode())), caseAuditService.toJson(Map.of("domain", "seguros")), httpRequest);
+        return toCaseLegalResponse(entity);
+    }
+
+    @Transactional
+    public CaseLegalResponse updateCaseLegalNotes(Long caseId, CaseLegalNotesUpdateRequest request, HttpServletRequest httpRequest) {
+        AuthenticatedUser currentUser = currentUserService.requireCurrentUser();
+        CaseEntity caseEntity = requireCaseForUpdate(caseId);
+        requireLegalAllowed(caseEntity);
+        accessControlService.requireCaseAccess(currentUser, caseEntity, "seguro.crear");
+        if (request.observations() == null && request.closingNotes() == null) {
+            throw new ConflictException("Indicá las anotaciones que querés actualizar");
+        }
+        CaseLegalEntity entity = ensureCaseLegal(caseId);
+        if (request.observations() != null) entity.setObservations(blankToNull(request.observations()));
+        if (request.closingNotes() != null) entity.setClosingNotes(blankToNull(request.closingNotes()));
+        entity = caseLegalRepository.save(entity);
+        caseAuditService.register(currentUser.id(), caseId, "caso_legal", entity.getId(), "actualizar_anotaciones_legal",
+                null, null, caseAuditService.toJson(Map.of("domain", "seguros",
+                        "observationsUpdated", request.observations() != null, "closingNotesUpdated", request.closingNotes() != null)), httpRequest);
         return toCaseLegalResponse(entity);
     }
 

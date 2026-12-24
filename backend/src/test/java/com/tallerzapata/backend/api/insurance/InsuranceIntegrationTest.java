@@ -676,6 +676,26 @@ class InsuranceIntegrationTest {
     }
 
     @Test
+    void shouldSaveLegalNotesWithNoProcessorOrClaimant() throws Exception {
+        setCaseType("RECLAMO_TERCEROS_ABOGADO");
+        mockMvc.perform(put("/api/v1/cases/100/legal").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"observations\":\"Antecedente existente\",\"closingNotes\":\"Nota de cierre previa\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/cases/100/legal").header("X-User-Id", "3"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.observations").value("Antecedente existente"))
+                .andExpect(jsonPath("$.closingNotes").value("Nota de cierre previa"));
+        mockMvc.perform(patch("/api/v1/cases/100/legal/notes").header("X-User-Id", "3").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"observations\":\"Antecedente existente\\nNueva observación\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/cases/100/legal").header("X-User-Id", "3"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.observations").value("Antecedente existente\nNueva observación"))
+                .andExpect(jsonPath("$.closingNotes").value("Nota de cierre previa"))
+                .andExpect(jsonPath("$.repairsVehicle").value(true));
+    }
+
+    @Test
     void shouldPersistEntryDateForAdministrativeLegalCase() throws Exception {
         setCaseType("RECLAMO_TERCEROS_ABOGADO");
 

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThirdPartyLawyerEditor } from './third-party-lawyer-editor';
 
 const saveLegalCase = vi.fn().mockResolvedValue({});
+const saveLegalNotes = vi.fn();
 const createLegalExpense = vi.fn().mockResolvedValue({});
 const updateLegalExpense = vi.fn().mockResolvedValue({});
 const deleteLegalExpense = vi.fn().mockResolvedValue({});
@@ -28,7 +29,7 @@ vi.mock('@tanstack/react-query', () => ({
   useQueryClient: () => ({ invalidateQueries: vi.fn(), setQueryData }),
 }));
 vi.mock('@/modules/cases/api/third-party-api', () => ({
-  getLegalCase: vi.fn(), saveLegalCase: (...args) => saveLegalCase(...args), getCasePersons: vi.fn(), getLegalNews: vi.fn(), getLegalExpenses: vi.fn(), getLegalExpensesExportUrl: vi.fn(), getLegalInjuredParties: vi.fn(), getLegalRecoverables: vi.fn(), createLegalExpense: (...args) => createLegalExpense(...args), updateLegalExpense: (...args) => updateLegalExpense(...args), deleteLegalExpense: (...args) => deleteLegalExpense(...args), createLegalInjuredParty: (...args) => createLegalInjuredParty(...args), createLegalNews: vi.fn(), updateLegalNews: (...args) => updateLegalNews(...args), deleteLegalNews: (...args) => deleteLegalNews(...args), createLegalRecoverable: vi.fn(), updateLegalRecoverable: (...args) => updateLegalRecoverable(...args), deleteLegalRecoverable: (...args) => deleteLegalRecoverable(...args), deleteLegalInjuredParty: vi.fn(), updateLegalInjuredParty: vi.fn(), collectLegalRecoverable: (...args) => collectLegalRecoverable(...args),
+  getLegalCase: vi.fn(), saveLegalCase: (...args) => saveLegalCase(...args), saveLegalNotes: (...args) => saveLegalNotes(...args), getCasePersons: vi.fn(), getLegalNews: vi.fn(), getLegalExpenses: vi.fn(), getLegalExpensesExportUrl: vi.fn(), getLegalInjuredParties: vi.fn(), getLegalRecoverables: vi.fn(), createLegalExpense: (...args) => createLegalExpense(...args), updateLegalExpense: (...args) => updateLegalExpense(...args), deleteLegalExpense: (...args) => deleteLegalExpense(...args), createLegalInjuredParty: (...args) => createLegalInjuredParty(...args), createLegalNews: vi.fn(), updateLegalNews: (...args) => updateLegalNews(...args), deleteLegalNews: (...args) => deleteLegalNews(...args), createLegalRecoverable: vi.fn(), updateLegalRecoverable: (...args) => updateLegalRecoverable(...args), deleteLegalRecoverable: (...args) => deleteLegalRecoverable(...args), deleteLegalInjuredParty: vi.fn(), updateLegalInjuredParty: vi.fn(), collectLegalRecoverable: (...args) => collectLegalRecoverable(...args),
 }));
 vi.mock('@/modules/cases/components/documents-section', () => ({ DocumentsSection: (props) => { documentsProps.push(props); return <div>{props.title}</div>; } }));
 vi.mock('@/shared/api/http-client', () => ({ requestJson: (...args) => requestJson(...args) }));
@@ -36,6 +37,31 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 describe('ThirdPartyLawyerEditor', () => {
   beforeEach(() => { legalCase = null; legalNews = []; legalExpenses = []; legalRecoverables = []; legalInjured = []; casePersons = []; documentsProps = []; requestJson.mockReset(); saveLegalCase.mockClear(); createLegalExpense.mockClear(); createLegalInjuredParty.mockClear(); updateLegalNews.mockClear(); deleteLegalNews.mockClear(); collectLegalRecoverable.mockClear(); setQueryData.mockClear(); });
+
+  it.each(['RECUPERO_FRANQUICIA', 'RECLAMO_TERCEROS_ABOGADO'])('saves each set of legal notes independently and reopens %s with both notes intact', async (caseTypeCode) => {
+    legalCase = { observations: 'Observación previa', closingNotes: 'Cierre previo', instanceCode: 'JUDICIAL' };
+    saveLegalNotes.mockReset().mockImplementation(async (_, notes) => {
+      legalCase = { ...legalCase, ...notes };
+      return legalCase;
+    });
+    const open = () => render(<ThirdPartyLawyerEditor caseId={42} caseDetail={{ caseTypeCode }} />);
+    const first = open();
+    fireEvent.click(screen.getByRole('button', { name: 'Observaciones y antecedentes del caso' }));
+    fireEvent.change(screen.getByPlaceholderText('Observaciones y antecedentes del caso'), { target: { value: 'Observación previa\nSeguimiento' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar observaciones' }));
+    await waitFor(() => expect(setQueryData).toHaveBeenCalledWith(['cases', '42', 'legal'], expect.objectContaining({ observations: 'Observación previa\nSeguimiento', closingNotes: 'Cierre previo' })));
+    expect(saveLegalNotes).toHaveBeenNthCalledWith(1, 42, { observations: 'Observación previa\nSeguimiento' });
+    fireEvent.change(screen.getByPlaceholderText('Anotaciones de cierre'), { target: { value: 'Cierre previo\nNota nueva' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar cierre' }));
+    await waitFor(() => expect(saveLegalNotes).toHaveBeenNthCalledWith(2, 42, { closingNotes: 'Cierre previo\nNota nueva' }));
+    expect(saveLegalCase).not.toHaveBeenCalled();
+
+    first.unmount();
+    open();
+    fireEvent.click(screen.getByRole('button', { name: 'Observaciones y antecedentes del caso' }));
+    expect(screen.getByPlaceholderText('Observaciones y antecedentes del caso')).toHaveValue('Observación previa\nSeguimiento');
+    expect(screen.getByPlaceholderText('Anotaciones de cierre')).toHaveValue('Cierre previo\nNota nueva');
+  });
 
   it('shows and saves the four judicial fields, then restores them on reload', async () => {
     legalCase = { instanceCode: 'JUDICIAL', entryDate: '2026-01-15', cuij: 'CUIJ-1', court: 'Juzgado 1', caseNumber: 'Autos 1' };
