@@ -43,7 +43,8 @@ Deben mostrarse solo cuando corresponda, por ejemplo:
 ## Estados visibles y documentación
 
 - los estados visibles de `Trámite` y `Reparación` son independientes: un cambio manual de uno no modifica el otro;
-- el override manual se persiste por carpeta, queda auditado y el listado resuelve esos estados antes de filtrar;
+- el cambio manual se persiste por carpeta y queda auditado, con motivo opcional incluso al elegir Rechazado o Desistido; el listado resuelve esos estados antes de filtrar;
+- el rol Operador puede hacer ese cambio manual solo en carpetas de su sucursal, sin recibir permisos administrativos;
 - el Panel general informa `Documentación pendiente` para `TODO_RIESGO`, `CLEAS`, `RECUPERO_FRANQUICIA` y `RECLAMO_TERCEROS_ABOGADO` cuando el estado documental no es `COMPLETA`;
 - la documentación se gestiona con las transiciones `documentacion.completar` y `documentacion.marcar_incompleta`; su estado es funcional y no se infiere sólo de la cantidad de archivos adjuntos.
 

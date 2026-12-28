@@ -882,6 +882,27 @@ describe('CaseWorkspacePage UI', () => {
     expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: ['cases'] });
   });
 
+  it.each([
+    [/^trámite:/i, 'tramite', 'DESISTIDO'],
+    [/^reparación:/i, 'reparacion', 'RECHAZADO'],
+  ])('permite guardar %s sin motivo', async (buttonName, domain, stateCode) => {
+    const user = userEvent.setup();
+    mockOverrideVisibleState.mockResolvedValue(undefined);
+    await renderPage();
+
+    const statusButton = screen.getByRole('button', { name: buttonName });
+    await user.click(statusButton);
+    await user.type(screen.getByLabelText('Motivo (opcional)'), 'Borrador cancelado');
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+    await user.click(statusButton);
+
+    expect(screen.getByLabelText('Motivo (opcional)')).toHaveValue('');
+    await user.selectOptions(screen.getByLabelText('Nuevo estado'), stateCode);
+    await user.click(screen.getByRole('button', { name: 'Confirmar' }));
+
+    expect(mockOverrideVisibleState).toHaveBeenCalledWith('1', domain, stateCode, '');
+  });
+
   it.each(['TODO_RIESGO', 'GRANIZO', 'RECLAMO_TERCEROS', 'RECLAMO_TERCEROS_ABOGADO', 'RECUPERO_FRANQUICIA', 'CLEAS'])('permite cambiar cada estado de forma independiente: %s', async (caseTypeCode) => {
     const user = userEvent.setup();
     await renderPage({

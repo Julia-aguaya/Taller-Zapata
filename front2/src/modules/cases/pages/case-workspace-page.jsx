@@ -240,8 +240,11 @@ export const CaseWorkspacePage = () => {
   };
   const isCleasAdverseTotal = caseDetail.caseTypeCode === 'CLEAS' && cleasOver === 'damage' && cleasOpinion === 'unfavorable';
   const isCleasClosed = caseDetail.caseTypeCode === 'CLEAS' && Boolean(caseDetail.closedAt);
-  const canOverrideVisibleState = Boolean(session?.capabilities?.canOverrideVisibleStates);
-  const canOverrideRepairState = Boolean(session?.capabilities?.canOverrideVisibleStates);
+  const canOverrideVisibleStates = Boolean(session?.capabilities?.canOverrideVisibleStates);
+  const openOverrideModal = (domain, currentCode) => {
+    setOverrideReason('');
+    setOverrideModal({ domain, currentCode });
+  };
   const handleCleasOverChange = (value) => setCleasOver(value);
   const handleCleasOpinionChange = (value) => setCleasOpinion(value);
   const overrideOptions = DEFAULT_OVERRIDE_OPTIONS;
@@ -271,7 +274,7 @@ export const CaseWorkspacePage = () => {
             <div className="flex flex-wrap gap-2">
               {/* Trámite state — clickeable para override */}
               <div className="relative">
-                <button type="button" disabled={!canOverrideVisibleState} onClick={() => { if (canOverrideVisibleState) setOverrideModal({ domain: 'tramite', currentCode: caseDetail.visibleTramiteState.code }); }}
+                <button type="button" disabled={!canOverrideVisibleStates} onClick={() => openOverrideModal('tramite', caseDetail.visibleTramiteState.code)}
                   className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold transition hover:ring-2 hover:ring-primary/30 ${
                     caseDetail.visibleTramiteState.code === 'PAGADO' ? 'border-emerald-200 bg-emerald-100 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-400' :
                     caseDetail.visibleTramiteState.code === 'RECHAZADO' || caseDetail.visibleTramiteState.code === 'DESISTIDO' ? 'border-red-200 bg-red-100 text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-400' :
@@ -283,7 +286,7 @@ export const CaseWorkspacePage = () => {
 
               {/* Reparación state — clickeable para override */}
               <div className="relative">
-                <button type="button" disabled={!canOverrideRepairState} onClick={() => { if (canOverrideRepairState) setOverrideModal({ domain: 'reparacion', currentCode: caseDetail.visibleRepairState.code }); }}
+                <button type="button" disabled={!canOverrideVisibleStates} onClick={() => openOverrideModal('reparacion', caseDetail.visibleRepairState.code)}
                   className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold transition hover:ring-2 hover:ring-primary/30 ${
                     caseDetail.visibleRepairState.code === 'REPARADO' ? 'border-emerald-200 bg-emerald-100 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-400' :
                     caseDetail.visibleRepairState.code === 'NO_DEBE_REPARARSE' ? 'border-blue-200 bg-blue-100 text-blue-800 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-400' :
@@ -467,8 +470,8 @@ export const CaseWorkspacePage = () => {
             <p className="mt-1 text-sm text-muted-foreground">Actual: <strong>{overrideModal.domain === 'tramite' ? caseDetail.visibleTramiteState.label : caseDetail.visibleRepairState.label}</strong></p>
             <div className="mt-4 space-y-3">
               <div className="space-y-1.5">
-                <Label className="text-xs">Nuevo estado</Label>
-                <select className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm" value={overrideModal.currentCode} onChange={(e) => setOverrideModal((m) => ({ ...m, currentCode: e.target.value }))}>
+                <Label htmlFor="visible-state-code" className="text-xs">Nuevo estado</Label>
+                <select id="visible-state-code" className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm" value={overrideModal.currentCode} onChange={(e) => setOverrideModal((m) => ({ ...m, currentCode: e.target.value }))}>
                   {overrideOptions[overrideModal.domain].map((code) => {
                     const labels = {INGRESADO:'Ingresado',SIN_PRESENTAR:'Sin presentar',PRESENTADO:'Presentado',PRESENTADO_PD:'Presentado (PD)',EN_TRAMITE:'En trámite',ACORDADO:'Acordado',PASADO_A_PAGOS:'Pasado a pagos',PAGADO:'Pagado',RECHAZADO:'Rechazado',DESISTIDO:'Desistido',SIN_TURNO:'Sin turno',FALTAN_REPUESTOS:'Faltan repuestos',DAR_TURNO:'Dar turno',CON_TURNO:'Con turno',DEBE_REINGRESAR:'Debe reingresar',REPARADO:'Reparado',NO_DEBE_REPARARSE:'No debe repararse'};
                     return <option key={code} value={code}>{labels[code] || code}</option>;
@@ -476,8 +479,8 @@ export const CaseWorkspacePage = () => {
                 </select>
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">Motivo (obligatorio)</Label>
-                <Input value={overrideReason} onChange={(e) => setOverrideReason(e.target.value)} placeholder="¿Por qué se cambia manualmente?" />
+                <Label htmlFor="visible-state-reason" className="text-xs">Motivo (opcional)</Label>
+                <Input id="visible-state-reason" value={overrideReason} onChange={(e) => setOverrideReason(e.target.value)} placeholder="¿Por qué se cambia manualmente?" />
               </div>
             </div>
             <div className="mt-5 flex gap-3">
@@ -485,7 +488,7 @@ export const CaseWorkspacePage = () => {
               {(overrideModal.domain === 'tramite' ? caseDetail.visibleTramiteState : caseDetail.visibleRepairState)?.manualOverride ? (
                 <Button variant="outline" className="flex-1" onClick={() => overrideMutation.mutate({ domain: overrideModal.domain, stateCode: null })} disabled={overrideMutation.isPending}>Volver a automático</Button>
               ) : null}
-              <Button className="flex-1" onClick={() => { if (!overrideReason.trim()) { toast.error('El motivo es obligatorio.'); return; } overrideMutation.mutate({ domain: overrideModal.domain, stateCode: overrideModal.currentCode }); }} disabled={overrideMutation.isPending}>Confirmar</Button>
+              <Button className="flex-1" onClick={() => overrideMutation.mutate({ domain: overrideModal.domain, stateCode: overrideModal.currentCode })} disabled={overrideMutation.isPending}>Confirmar</Button>
             </div>
           </div>
         </div>

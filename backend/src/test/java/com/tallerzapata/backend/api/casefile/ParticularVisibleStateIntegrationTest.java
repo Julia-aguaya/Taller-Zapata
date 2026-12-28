@@ -112,19 +112,22 @@ class ParticularVisibleStateIntegrationTest {
     }
 
     @Test
-    void requiresAReasonForParticularTerminalOverrides() throws Exception {
+    void acceptsTerminalOverridesWithoutAReasonAndKeepsBothVisibleStates() throws Exception {
         long caseId = createCase("PARTICULAR");
         int before = countHistory(caseId);
 
         mockMvc.perform(put("/api/v1/cases/{caseId}/visible-states", caseId).header("X-User-Id", "1")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"domain\":\"reparacion\",\"stateCode\":\"RECHAZADO\",\"reason\":\" \"}"))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message").value("Debe indicar un motivo para Rechazado o Desistido"));
+                .andExpect(status().isOk());
 
         mockMvc.perform(put("/api/v1/cases/{caseId}/visible-states", caseId).header("X-User-Id", "1")
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"domain\":\"tramite\",\"stateCode\":\"DESISTIDO\",\"reason\":null}"))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message").value("Debe indicar un motivo para Rechazado o Desistido"));
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"domain\":\"tramite\",\"stateCode\":\"DESISTIDO\"}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/v1/cases/{caseId}", caseId).header("X-User-Id", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.visibleTramiteState.code").value("DESISTIDO"))
+                .andExpect(jsonPath("$.visibleRepairState.code").value("RECHAZADO"));
 
         assertProjection(caseId, "INGRESADO", "EN_TRAMITE");
         assertThat(countHistory(caseId)).isEqualTo(before);

@@ -98,15 +98,50 @@ class CaseSecurityIntegrationTest {
     }
 
     @Test
-    void shouldRejectOperatorFromVisibleStateOverride() throws Exception {
-        CaseVisibleStateOverrideRequest request = new CaseVisibleStateOverrideRequest("tramite", "RECHAZADO", "No autorizado");
+    void shouldAllowOperatorToOverrideBothVisibleStatesInTheirBranch() throws Exception {
+        mockMvc.perform(get("/api/v1/auth/session").header("X-User-Id", "3"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.capabilities.canOverrideVisibleStates").value(true))
+                .andExpect(jsonPath("$.capabilities.canForceWorkflowTransition").value(false));
 
         mockMvc.perform(put("/api/v1/cases/100/visible-states")
                         .header("X-User-Id", "3")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsBytes(request)))
+                        .content(objectMapper.writeValueAsBytes(new CaseVisibleStateOverrideRequest("tramite", "RECHAZADO", null))))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(put("/api/v1/cases/100/visible-states")
+                        .header("X-User-Id", "3")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(new CaseVisibleStateOverrideRequest("reparacion", "REPARADO", null))))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/v1/cases/100").header("X-User-Id", "3"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.visibleTramiteState.code").value("RECHAZADO"))
+                .andExpect(jsonPath("$.visibleRepairState.code").value("REPARADO"));
+    }
+
+    @Test
+    void shouldRejectOperatorFromOverridingVisibleStatesOutsideTheirBranch() throws Exception {
+        for (long caseId : new long[]{101L, 102L}) {
+            mockMvc.perform(put("/api/v1/cases/{caseId}/visible-states", caseId)
+                            .header("X-User-Id", "3")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsBytes(new CaseVisibleStateOverrideRequest("tramite", "ACORDADO", null))))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.message").value("El usuario no tiene alcance para operar sobre esa organizacion/sucursal"));
+        }
+    }
+
+    @Test
+    void shouldRejectVisibleStateOverrideForAUserWithoutCaseAccess() throws Exception {
+        mockMvc.perform(put("/api/v1/cases/100/visible-states")
+                        .header("X-User-Id", "2")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(new CaseVisibleStateOverrideRequest("tramite", "ACORDADO", null))))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.message").value("El usuario no tiene el permiso requerido: workflow.estado.visible.override"));
+                .andExpect(jsonPath("$.message").value("El usuario no tiene el permiso requerido: caso.ver"));
     }
 
     @Test
