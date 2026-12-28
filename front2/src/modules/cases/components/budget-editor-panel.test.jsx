@@ -330,9 +330,13 @@ describe('BudgetEditorPanel comparison tabs', () => {
     fireEvent.change(input, { target: { files: [new File(['a'], 'uno.pdf', { type: 'application/pdf' }), new File(['b'], 'dos.pdf', { type: 'application/pdf' })] } });
 
     await waitFor(() => expect(requestJson).toHaveBeenCalledWith('/document-uploads', expect.objectContaining({ method: 'POST' })));
-    const firstUploadRequest = requestJson.mock.calls.find(([url]) => url === '/document-uploads')[1];
-    expect(JSON.parse(firstUploadRequest.body)).toMatchObject({ caseId: 42, categoryId: 8, chunkCount: 1 });
-    await waitFor(() => expect(requestJson).toHaveBeenCalledWith('/documents/91/relations', expect.objectContaining({ method: 'POST' })));
+    await waitFor(() => expect(uploadIds).toHaveLength(0));
+    const requests = requestJson.mock.calls.filter(([url]) => url === '/document-uploads');
+    expect(requests.map(([, options]) => JSON.parse(options.body))).toMatchObject(['uno.pdf', 'dos.pdf'].map((fileName) => ({
+      caseId: 42, categoryId: 8, chunkCount: 1, fileName,
+      relation: { caseId: 42, entityType: 'CASO', entityId: 42, moduleCode: 'PRESUPUESTO' },
+    })));
+    expect(requestJson.mock.calls.some(([url]) => /^\/documents\/\d+\/relations$/.test(url))).toBe(false);
   });
 
   it('uses relationId from the real case-documents contract when unlinking a budget attachment', async () => {

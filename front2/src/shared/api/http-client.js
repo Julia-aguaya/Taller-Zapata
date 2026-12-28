@@ -25,6 +25,7 @@ const buildError = (response, payload, fallbackMessage) => {
   const error = new Error(`[${response.status}] ${detail}`);
   error.httpStatus = response.status;
   error.payload = payload;
+  error.traceId = response.headers.get('x-trace-id');
   return error;
 };
 

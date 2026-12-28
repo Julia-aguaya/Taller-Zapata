@@ -56,7 +56,9 @@ describe('useBatchFileUpload', () => {
     render(<UploadHarness uploadFile={uploadFile} files={[first, failed]} onCompleted={onCompleted} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Subir' }));
-    await screen.findByText(/no se pudieron subir: fallida\.jpg/i);
+    await screen.findByText('No se pudieron subir:');
+    expect(screen.getByRole('listitem')).toHaveTextContent('fallida.jpg: Sin conexión');
+    expect(screen.getByRole('status')).not.toHaveTextContent('guardada.jpg');
     expect(uploadFile).toHaveBeenNthCalledWith(1, first);
     expect(uploadFile).toHaveBeenNthCalledWith(2, failed);
     expect(onCompleted).toHaveBeenLastCalledWith(expect.objectContaining({ uploaded: [{ id: 1 }], failed: [expect.objectContaining({ file: failed })] }));

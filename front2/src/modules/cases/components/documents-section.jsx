@@ -15,7 +15,6 @@ import { BatchFileUploadStatus } from '@/shared/ui/batch-file-upload-status';
 import { DocumentPreviewDialog } from '@/modules/cases/components/document-preview-dialog';
 
 const VISIBLE_DOCUMENT_CATEGORY_CODES = new Set(['PERSONAL', 'SEGURO', 'VEHICULO', 'OTRO', 'DOCUMENTACION_CLIENTE', 'DOCUMENTACION_TERCEROS']);
-const MAX_RESUMABLE_UPLOAD_SIZE = 512 * 1024 * 1024;
 const isPhoto = (document) => String(document.mimeType || '').startsWith('image/');
 import { Textarea } from '@/shared/ui/textarea';
 import { createCleasOrder } from '@/modules/cases/api/cleas-api';
@@ -250,16 +249,10 @@ export const DocumentsSection = ({ caseId, cleasOrderPicker = false, moduleCode 
               </div>
                <div>
                   <label htmlFor="document-file" className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Archivos</label>
-                   <Input id="document-file" type="file" multiple onChange={(e) => {
-                     const selected = Array.from(e.target.files ?? []);
-                     const tooLarge = selected.find((file) => file.size > MAX_RESUMABLE_UPLOAD_SIZE);
-                     if (tooLarge) {
-                       setUploadFiles([]);
-                       setDocumentationFeedback(`“${tooLarge.name}” supera el límite de 512 MB por archivo.`);
-                       return;
-                     }
+                   <Input id="document-file" type="file" multiple disabled={fileUpload.isUploading} onChange={(e) => {
+                     fileUpload.clear();
                      setDocumentationFeedback('');
-                     setUploadFiles(selected);
+                     setUploadFiles(Array.from(e.target.files ?? []));
                    }} />
                   {uploadFiles.length > 0 ? <p className="mt-1 text-xs text-muted-foreground">{uploadFiles.length} archivo(s) seleccionado(s).</p> : null}
                </div>
